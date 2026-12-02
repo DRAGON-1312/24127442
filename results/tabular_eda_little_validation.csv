@@ -1,0 +1,6 @@
+test,requirement,measured,passed
+1,"MCAR rejection rate in [0.02,0.09]",0.06,True
+2,MAR p<0.001,1.897663911728672e-248,True
+3,"No missing: df=0, p=NaN, warning present",0.0,True
+4,EM sample mean/ML covariance; independent E-step matches,6.661338147750939e-16,True
+5,"Affine d2 invariance, rtol=1e-6",7.105427357601002e-15,True

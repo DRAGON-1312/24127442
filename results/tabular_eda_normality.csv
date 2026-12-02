@@ -1,0 +1,8 @@
+feature,n_observed,test,statistic,p_value,skewness,iqr_outlier_fraction,p_bh,reject_normality_bh,scaler_suggestion
+person_age,25931,DAgostino-Pearson,17157.589684647995,0.0,2.728359095491118,0.0451968686128572,0.0,True,Quantile(normal)
+person_income,25931,DAgostino-Pearson,72948.3319512965,0.0,36.363732229921496,0.04870618179013536,0.0,True,Quantile(normal)
+person_emp_length,25211,DAgostino-Pearson,5224.654356280987,0.0,1.2136353375687525,0.026456705406370237,0.0,True,Quantile(normal)
+loan_amnt,25931,DAgostino-Pearson,4750.513319375493,0.0,1.1891977306695574,0.05209980332420655,0.0,True,Robust
+loan_int_rate,23463,DAgostino-Pearson,1187.6920788362306,1.2472168816984452e-258,0.21455937598906216,0.00021310147892426374,1.2472168816984452e-258,True,Min-Max
+loan_percent_income,25931,DAgostino-Pearson,4067.2679539568508,0.0,1.0687845390609947,0.020438856966565114,0.0,True,Quantile(normal)
+cb_person_cred_hist_length,25931,DAgostino-Pearson,8276.365285055897,0.0,1.6494436014064613,0.0347460568431607,0.0,True,Quantile(normal)

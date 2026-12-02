@@ -1,0 +1,9 @@
+check,observed,passed
+only_development_values_and_split_manifest_read,2,True
+network_and_DNS_calls,0,True
+frozen_data_split_and_phase2_result_hashes,49,True
+required_Little_validation_tests,5,True
+valid_missing_indicator_BH_family,22,True
+G2_decisions_unchanged,4,True
+singular_pattern_unreliable_warning,1,True
+nonconvergence_unreliable_warning,200,True

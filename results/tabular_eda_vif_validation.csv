@@ -1,0 +1,6 @@
+feature,vif,r_squared,vif_display,case
+sine,1.0,0.0,1,orthogonal
+cosine,1.0,0.0,1,orthogonal
+sine,inf,1.0,inf (đa cộng tuyến hoàn hảo),perfect_collinearity
+cosine,inf,1.0,inf (đa cộng tuyến hoàn hảo),perfect_collinearity
+combination,inf,1.0,inf (đa cộng tuyến hoàn hảo),perfect_collinearity

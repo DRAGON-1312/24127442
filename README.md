@@ -6,10 +6,11 @@ Repository cá nhân: <https://github.com/DRAGON-1312/24127442>
 
 GitHub Pages: <https://dragon-1312.github.io/24127442/>
 
-Phase 1 đã xuất bản index thành công. Đặc tả hiện hành là **Design V3.2**, thay
-V3.1. Phase 2B áp dụng các quyết định G2 sinh viên đã duyệt: chuẩn bị dữ liệu,
+Phase 1 đã xuất bản index thành công. Đặc tả hiện hành là **Design V3.4**.
+Phase 2B áp dụng các quyết định G2 sinh viên đã duyệt: chuẩn bị dữ liệu,
 split/CV và chẩn đoán leakage trên development. Phase 2 đã được sinh viên phê
-duyệt; chưa thực hiện Phase 3. Push Phase 2 chỉ chạy CI development, không deploy Pages.
+duyệt. Phase 3 — Tabular EDA dùng các sửa tuân thủ V3.4 trên development;
+chưa thực hiện Phase 4 và chưa commit/push thay đổi Phase 3.
 
 ## Dữ liệu và phạm vi
 
@@ -32,6 +33,90 @@ trích dẫn. Không khẳng định dữ liệu là thật hay mô phỏng; k�
 dataset này. `loan_grade` và `loan_int_rate` do bên cho vay gán, có thể phản ánh mô
 hình rủi ro của bên cho vay. Giới hạn này cũng được ghi trong mục 3.1 notebook 01;
 phải đưa vào report ở phase báo cáo.
+
+## Phase 3 — Tabular EDA
+
+`src/stats_utils.py` triển khai `little_mcar_test` và `vif_table`. Notebook 01
+có lý thuyết, công thức, code, output và diễn giải cho mục 4.1–4.2. Bootstrap kiểm
+tra nguồn raw, checksum, metadata và cấu trúc các hồ sơ Phase 2. Khi output thiếu
+hoặc sai, notebook gọi lại các hàm acquisition/audit/preparation đã duyệt với cùng
+G2, seed và phiên bản nguồn; cache hợp lệ được tái sử dụng. Sau bootstrap, EDA chỉ
+đọc mẫu development và row_id trong manifest. G2 và dữ liệu/split hợp lệ giữ nguyên.
+
+Artifact Phase 2 giữ metadata **V3.2** và `DESIGN_VERSION` không đổi: nội dung đã
+duyệt của chúng không thay đổi dưới V3.4. Không đổi nhãn metadata hoặc tái tạo
+split chỉ để khớp số phiên bản tài liệu; checksum, nguồn và G2 vẫn được kiểm tra.
+
+Sau chuẩn bị có điều kiện và trước EDA, D2 đọc riêng cột nhãn trong phạm vi hàm
+cục bộ để kiểm tra trực tiếp năm bộ số đếm dưới đây, kể cả khi tái sử dụng cache.
+Sai bất kỳ số đếm nào sẽ báo `D2 integrity failure`, nêu expected/observed và dừng.
+Chỉ số đếm tổng hợp được in; mẫu holdout không đi vào EDA hoặc chọn mô hình.
+
+| Artifact | Dòng | Lớp 0 | Lớp 1 |
+| --- | ---: | ---: | ---: |
+| Credit clean | 32414 | 25326 | 7088 |
+| Credit development | 25931 | 20261 | 5670 |
+| Credit holdout | 6483 | 5065 | 1418 |
+| IMDb development | 24904 | 12432 | 12472 |
+| IMDb holdout | 24877 | 12405 | 12472 |
+
+Kết quả trên 25.931 dòng development:
+
+- Cả 7 biến số bác bỏ chuẩn sau BH. Luật mô tả gợi ý 5 Quantile(normal), 1 Robust
+  (`loan_amnt`) và 1 Min-Max (`loan_int_rate`); chưa fit scaler cho mô hình.
+- Không có cặp |r|>0,9. Tuổi/lịch sử tín dụng có Pearson 0,852544 và Spearman
+  0,804890; không bỏ cột hoặc triển khai CorrelationFilter ở Phase 3.
+- Thiếu thâm niên: 720 ô (2,776599%); thiếu lãi suất: 2.468 ô (9,517566%).
+- Little gốc: d²=378,106231, df=17, p=6,917392e-70. Normal-score: d²=562,026845,
+  df=17, p=1,539520e-108. Cả hai hội tụ 7 vòng, không suy biến; không ưu tiên bản
+  nào. Cả hai bác bỏ MCAR chung, không chứng minh MAR/MNAR.
+- 22 kiểm định chỉ báo thiếu được BH chung; 2 phép tự so không thể kiểm định được
+  ghi rõ NaN. Thiếu thâm niên có 8/11 kiểm định đạt ngưỡng, nổi bật liên hệ thu nhập
+  (rank-biserial −0,407584); thiếu lãi suất có 0/11, phù hợp với MCAR trong phạm vi
+  các kiểm định bổ trợ, nhưng không chứng minh MCAR. Little toàn cục bác bỏ MCAR.
+  Loan_status chỉ để chẩn đoán.
+  Hai bảng chi-square (thâm niên × home ownership/grade) có ô kỳ vọng <5, được
+  ghi rõ là hạn chế xấp xỉ, không tự gộp category hoặc thay kiểm định.
+
+Năm kiểm thử Little đều đạt: MCAR 200 seed bác bỏ 12/200 (0,06); MAR p=1,897664e-248;
+không thiếu trả df=0/p=NaN và cảnh báo; EM khớp mean/covariance ML, sai số tối đa
+6,661338e-16; đổi thang giữ d² với sai khác 7,105427e-15. VIF trực giao=1 và phụ
+thuộc tuyến tính=inf; VIF thực nghiệm trên ma trận đã tiền xử lý thuộc mục 4.6.
+
+Xác minh: 24 ô code chạy tuần tự, không có output lỗi; 4 hình đã kiểm tra; 12 CSV
+EDA giống từng byte giữa hai kernel mới offline, 0 lần gọi mạng/DNS. 49 file
+raw/processed/split/kết quả Phase 2 giữ nguyên checksum. Đã đối chiếu độc lập BH,
+rank-sum/U/effect size, chi-square/Cramér's V, tương quan và d²/df/p Little. Lượt
+EDA sau chạy lại mất 5,504 giây (không gồm khởi tạo kernel). Local book build có
+chương EDA đạt với warnings-as-errors; execute_notebooks vẫn off.
+
+Kiểm tra lại F1/F2/F3/F5 ngày 03/12/2026 trên bản sao cô lập, với raw cache hợp lệ
+và chặn socket/DNS cho toàn notebook: đầu ra trống **20,010 giây**, tái sử dụng
+cache **10,802 giây**, khôi phục artifact lỗi **15,510 giây** (đều gồm khởi tạo
+kernel). Lượt lỗi gồm CSV sai checksum, metadata sai seed/thiếu và CSV audit rỗng.
+Cả ba lượt có **0 lần gọi mạng/DNS**, khớp SHA-256 của **62 file** đối chiếu, gồm
+49 file dữ liệu/hồ sơ Phase 2, 12 CSV EDA và `.gitkeep`. Cache hợp lệ không đổi
+mtime của dữ liệu/hồ sơ Phase 2. Notebook chính chạy lại **10,735 giây**, đủ
+24 ô code, không có output lỗi; 5 kiểm thử Little và kiểm tra toán độc lập vẫn đạt.
+Diễn giải Markdown đã bổ sung số đo, effect size và giới hạn giả định; công thức
+`\rho=0.5` và liên kết DOI Little đã sửa và kiểm tra trong HTML build thành công.
+
+Kiểm tra tuân thủ V3.4 (D2/D3/D5) ngày 03/12/2026: notebook chạy đầy đủ trên bản
+sao thiếu output **17,507 giây**, cache hợp lệ **9,943 giây**, đều có 0 lần gọi
+mạng/DNS. Mười ca cố ý sai (mất một dòng hoặc đổi một nhãn, cho từng artifact
+trong năm artifact) đều bị `D2 integrity failure` chặn trước EDA. Checksum sidecar
+của bản sao bị sửa cũng được cập nhật để chứng minh D2 kiểm tra nội dung, không
+chỉ dựa vào metadata. Lượt cache hợp lệ không ghi lại dữ liệu/hồ sơ Phase 2.
+Notebook chính chạy **10,073 giây**, 24 ô code tuần tự, không có output lỗi/stderr,
+4 hình và đủ 5 kiểm thử Little đạt. Toàn bộ 62 file đối chiếu vẫn khớp từng byte;
+các file dự án ngoài Notebook 01 và README không thay đổi trong đợt sửa này.
+Các thời gian trên gồm khởi tạo kernel. Markdown sau hai ô kiểm chứng Little/VIF
+diễn giải số đo thực tế và giới hạn suy luận; không thêm thí nghiệm hay đổi thuật toán.
+
+Kết quả nằm trong `results/tabular_eda_*.csv`, được đăng ký trong `PHASE3_RESULTS`.
+Chạy lại notebook bằng lệnh ở dưới từ repo root. Normal-score chỉ là kiểm tra
+độ nhạy, không bảo đảm chuẩn đa biến; kết luận MCAR vẫn cần đọc cùng các giới hạn
+giả định và effect size. Chưa triển khai Little/VIF nào cho holdout.
 
 ## Phase 2B — Chuẩn bị theo V3.2
 
@@ -179,7 +264,7 @@ không tạo file trong `data/processed/`, không stage, commit hoặc push Phas
     └── processed/       # Không commit; cache fast/ và full/ tách biệt
 ```
 
-Notebook 01 có phần audit và chuẩn bị Phase 2A/2B; ba notebook khác vẫn là khung
+Notebook 01 có phần audit Phase 2 và EDA Phase 3; ba notebook khác vẫn là khung
 rỗng và report chưa có nội dung. R5 đã xóa `data/manifest.json` rỗng; manifest IMDb
 đang dùng trong `data/raw/imdb/<revision>/manifest.json` được giữ nguyên.
 Các khung ảnh/chuỗi thời gian cũ đã được xác nhận rỗng trước khi bỏ để khớp V3.
@@ -216,7 +301,7 @@ sách V3. CI chỉ cài công cụ build vì không chạy lại notebook.
 Start-Process .\book\_build\html\index.html
 ```
 
-`book/_toc.yml` hiện chỉ có index. `only_build_toc_files: true` loại các khung chưa
+`book/_toc.yml` hiện có index và notebook 01. `only_build_toc_files: true` loại các khung chưa
 có nội dung khỏi build. `execute_notebooks: 'off'` giữ đúng V3: book dùng output
 đã lưu, không chạy thí nghiệm trong CI. Cấu hình này theo
 [Jupyter Book v1](https://jupyterbook.org/v1/content/execute.html).
@@ -281,7 +366,7 @@ thiếu chương hoặc report rỗng. CI build từ output đã commit. CPU là
 tham chiếu; CUDA chỉ dùng cho Word2Vec/Sentence Transformer theo V3, kết quả GPU
 có thể lệch nhỏ ở chữ số cuối.
 
-## Hàm tự cài đặt ở các phase sau
+## Hàm tự cài đặt theo V3.2
 
 | File | Hàm/lớp theo V3 |
 | --- | --- |
@@ -289,7 +374,8 @@ có thể lệch nhỏ ở chữ số cuối.
 | `src/tabular.py` | `BinaryEncoder`, `FrequencyEncoder`, `AttributeSelector` |
 | `src/text.py` | `draw_wordcloud`, `train_word2vec`, `normalize_steps`; chỉ thêm `bpe_train` khi giảng viên không cho dùng tokenizers |
 
-Chưa cài đặt các hàm này ở Phase 1. Tải dữ liệu thuộc `src/data.py` từ Phase 2.
+`little_mcar_test` và `vif_table` đã triển khai và kiểm thử ở Phase 3. Các hàm còn
+lại thuộc các phase sau. Tải/chuẩn bị dữ liệu thuộc `src/data.py` từ Phase 2.
 
 ## Lệnh Git đề xuất (chỉ chạy khi được duyệt)
 

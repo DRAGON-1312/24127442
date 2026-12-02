@@ -86,4 +86,18 @@ PHASE2B_RESULTS = [
     "results/data_audit_phase2b_decisions.csv",
 ]
 OFFLINE_VERIFICATION_RESULT = "results/data_audit_phase2b_offline_reproducibility.csv"
-REQUIRED_RESULTS = DATA_AUDIT_RESULTS + PHASE2B_RESULTS + [OFFLINE_VERIFICATION_RESULT]
+PHASE3_RESULTS = [
+    "results/tabular_eda_normality.csv",
+    "results/tabular_eda_pearson.csv",
+    "results/tabular_eda_spearman.csv",
+    "results/tabular_eda_correlation_pairs.csv",
+    "results/tabular_eda_proposed_drops.csv",
+    "results/tabular_eda_missing_summary.csv",
+    "results/tabular_eda_little.csv",
+    "results/tabular_eda_missing_indicators.csv",
+    "results/tabular_eda_little_validation.csv",
+    "results/tabular_eda_mcar_seeds.csv",
+    "results/tabular_eda_vif_validation.csv",
+    "results/tabular_eda_verification.csv",
+]
+REQUIRED_RESULTS = DATA_AUDIT_RESULTS + PHASE2B_RESULTS + [OFFLINE_VERIFICATION_RESULT] + PHASE3_RESULTS

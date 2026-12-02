@@ -1,0 +1,3 @@
+version,d2,df,p_value,converged,n_iter,singular_patterns,reliable,interpretation
+original,378.1062305365359,17,6.917392233699426e-70,True,7,[],True,không phù hợp với MCAR theo Little
+normal_score,562.0268453109211,17,1.5395199248590473e-108,True,7,[],True,không phù hợp với MCAR theo Little
