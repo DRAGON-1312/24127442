@@ -1,0 +1,4 @@
+# Transitive dependency of datasets, not an additional analysis library.
+# pyarrow 26.0.1 imports require NumPy >=2 despite pip check passing.
+# Keep the NumPy 1.26 reference environment compatible.
+pyarrow==18.1.0

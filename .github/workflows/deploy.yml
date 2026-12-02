@@ -1,0 +1,109 @@
+name: Build and deploy Jupyter Book
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Explicit temporary opt-in for Phase 1. Unset means final validation.
+      PUBLICATION_STAGE: ${{ vars.PUBLICATION_STAGE || 'final' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned book builder
+        run: python -m pip install jupyter-book==1.0.4.post1
+      - name: Validate publication stage and saved results
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import runpy
+          from pathlib import Path
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          stage = os.environ['PUBLICATION_STAGE']
+          require(stage in {'setup', 'final'}, 'PUBLICATION_STAGE must be setup or final')
+          expected = [
+              '01_EDA_tabular.ipynb', '02_preprocessing_tabular.ipynb',
+              '03_EDA_text.ipynb', '04_preprocessing_text.ipynb',
+          ]
+          paths = sorted(Path('book').glob('*.ipynb'))
+          require(sorted(p.name for p in paths) == sorted(expected), 'Expected exactly four V3 notebooks')
+          notebooks = [json.loads(p.read_text(encoding='utf-8')) for p in paths]
+          for p, nb in zip(paths, notebooks):
+              require(nb.get('nbformat') == 4 and isinstance(nb.get('cells'), list), f'{p}: invalid notebook')
+              for cell in nb['cells']:
+                  require(not any(o.get('output_type') == 'error' for o in cell.get('outputs', [])), f'{p}: error output')
+
+          toc = Path('book/_toc.yml').read_text(encoding='utf-8').strip()
+          if stage == 'setup':
+              require(toc == 'format: jb-book\nroot: index', 'Setup may publish the index only')
+              require(not Path('book/report.md').read_text(encoding='utf-8').strip(), 'Report content requires final mode')
+              require(not list(Path('results').glob('*.csv')), 'Results require final mode')
+              require(not any(p.stat().st_size for p in Path('src').glob('*.py')), 'Implementation requires final mode')
+              require(all(not nb['cells'] for nb in notebooks), 'Setup requires empty notebook skeletons')
+              print('Phase 1 index only; this is not the final assignment publication.')
+          else:
+              require(Path('src/config.py').is_file(), 'Final publication requires src/config.py')
+              config = runpy.run_path('src/config.py')
+              require(config.get('FAST') is False, 'Final publication requires FAST=False')
+              required = config.get('REQUIRED_RESULTS')
+              require(isinstance(required, (list, tuple)) and len(required) > 0, 'Define nonempty REQUIRED_RESULTS in src/config.py')
+              for item in required:
+                  require(isinstance(item, str), 'REQUIRED_RESULTS entries must be strings')
+                  p = Path(item)
+                  require(not p.is_absolute() and '..' not in p.parts and p.parts[0] == 'results' and p.suffix == '.csv', f'Invalid result path: {item}')
+                  require(p.is_file() and p.stat().st_size > 0, f'Missing/empty required result: {item}')
+              chapter_files = re.findall(r'^\s*-\s*file:\s*[\x27\x22]?([^\s\x27\x22#]+)', toc, re.MULTILINE)
+              for name in [p.stem for p in paths] + ['report']:
+                  require(name in chapter_files or name + ('.md' if name == 'report' else '.ipynb') in chapter_files, f'Missing TOC chapter: {name}')
+              require(Path('book/report.md').read_text(encoding='utf-8').strip(), 'Final report is empty')
+              for p, nb in zip(paths, notebooks):
+                  cells = nb['cells']
+                  require(cells and cells[0].get('cell_type') == 'code', f'{p}: first cell must print FAST=False')
+                  first_output = ''.join(''.join(o.get('text', [])) for o in cells[0].get('outputs', []) if o.get('output_type') == 'stream')
+                  require('FAST=False' in first_output.splitlines() and 'FAST=True' not in first_output, f'{p}: missing FAST=False output')
+                  count = 0
+                  for cell in cells:
+                      if cell.get('cell_type') == 'code' and ''.join(cell.get('source', [])).strip():
+                          count += 1
+                          execution = cell.get('execution_count')
+                          require(type(execution) is int and execution == count, f'{p}: execution_count must run sequentially from 1')
+                  require(count > 0, f'{p}: no executed code')
+              print('Final publication checks passed: FAST=False, executed notebooks, required results and report.')
+      - name: Build book without notebook execution
+        run: jupyter-book build book/ --all --warningiserror --keep-going
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: book/_build/html
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
