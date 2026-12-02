@@ -4,6 +4,16 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publication_stage:
+        description: Development checks or explicit publication
+        required: true
+        default: development
+        type: choice
+        options:
+          - development
+          - setup
+          - final
 
 permissions:
   contents: read
@@ -15,9 +25,12 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.publication.outputs.publish }}
     env:
-      # Explicit temporary opt-in for Phase 1. Unset means final validation.
-      PUBLICATION_STAGE: ${{ vars.PUBLICATION_STAGE || 'final' }}
+      # Every push is development-only, independent of stale repository variables.
+      # Publishing requires an explicit manual choice and successful validation.
+      PUBLICATION_STAGE: ${{ github.event_name == 'workflow_dispatch' && inputs.publication_stage || 'development' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,6 +39,7 @@ jobs:
       - name: Install pinned book builder
         run: python -m pip install jupyter-book==1.0.4.post1
       - name: Validate publication stage and saved results
+        id: publication
         shell: python
         run: |
           import json
@@ -39,7 +53,7 @@ jobs:
                   raise SystemExit(message)
 
           stage = os.environ['PUBLICATION_STAGE']
-          require(stage in {'setup', 'final'}, 'PUBLICATION_STAGE must be setup or final')
+          require(stage in {'development', 'setup', 'final'}, 'Invalid publication stage')
           expected = [
               '01_EDA_tabular.ipynb', '02_preprocessing_tabular.ipynb',
               '03_EDA_text.ipynb', '04_preprocessing_text.ipynb',
@@ -49,11 +63,14 @@ jobs:
           notebooks = [json.loads(p.read_text(encoding='utf-8')) for p in paths]
           for p, nb in zip(paths, notebooks):
               require(nb.get('nbformat') == 4 and isinstance(nb.get('cells'), list), f'{p}: invalid notebook')
-              for cell in nb['cells']:
-                  require(not any(o.get('output_type') == 'error' for o in cell.get('outputs', [])), f'{p}: error output')
+              if stage != 'development':
+                  for cell in nb['cells']:
+                      require(not any(o.get('output_type') == 'error' for o in cell.get('outputs', [])), f'{p}: error output')
 
           toc = Path('book/_toc.yml').read_text(encoding='utf-8').strip()
-          if stage == 'setup':
+          if stage == 'development':
+              print('Development checks only: incomplete notebooks may be committed; Pages publication is disabled.')
+          elif stage == 'setup':
               require(toc == 'format: jb-book\nroot: index', 'Setup may publish the index only')
               require(not Path('book/report.md').read_text(encoding='utf-8').strip(), 'Report content requires final mode')
               require(not list(Path('results').glob('*.csv')), 'Results require final mode')
@@ -88,14 +105,18 @@ jobs:
                           require(type(execution) is int and execution == count, f'{p}: execution_count must run sequentially from 1')
                   require(count > 0, f'{p}: no executed code')
               print('Final publication checks passed: FAST=False, executed notebooks, required results and report.')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('publish=' + ('false' if stage == 'development' else 'true') + '\n')
       - name: Build book without notebook execution
         run: jupyter-book build book/ --all --warningiserror --keep-going
       - uses: actions/upload-pages-artifact@v4
+        if: steps.publication.outputs.publish == 'true'
         with:
           path: book/_build/html
 
   deploy:
     needs: build
+    if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write

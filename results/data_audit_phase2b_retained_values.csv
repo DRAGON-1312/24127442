@@ -1,0 +1,6 @@
+metric,value
+maximum_person_age,144.0
+maximum_person_emp_length,41.0
+ratio_inconsistency_rows_preserved,387.0
+intent_grade_cardinality_cleaned,42.0
+imdb_test_internal_duplicate_texts_retained,199.0

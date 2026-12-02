@@ -1,0 +1,12 @@
+scope,feature,kind,method,rows_used,missing_excluded,unseen_category_rows,roc_auc,warning_auc,warning_auc_gt_0_95
+development_only,person_age,numeric,raw_increasing_nonmissing,25931,0,0,0.47561910541855595,0.5243808945814441,False
+development_only,person_income,numeric,raw_increasing_nonmissing,25931,0,0,0.3091380587390985,0.6908619412609015,False
+development_only,person_emp_length,numeric,raw_increasing_nonmissing,25211,720,0,0.4337378891856416,0.5662621108143584,False
+development_only,loan_amnt,numeric,raw_increasing_nonmissing,25931,0,0,0.5602466080436894,0.5602466080436894,False
+development_only,loan_int_rate,numeric,raw_increasing_nonmissing,23463,2468,0,0.7242856779273771,0.7242856779273771,False
+development_only,loan_percent_income,numeric,raw_increasing_nonmissing,25931,0,0,0.7213071228231717,0.7213071228231717,False
+development_only,cb_person_cred_hist_length,numeric,raw_increasing_nonmissing,25931,0,0,0.48309485813310904,0.516905141866891,False
+development_only,person_home_ownership,categorical,out_of_fold_5fold_unsmoothed_category_rate,25931,0,0,0.6487064095737574,0.6487064095737574,False
+development_only,loan_intent,categorical,out_of_fold_5fold_unsmoothed_category_rate,25931,0,0,0.5806008441687824,0.5806008441687824,False
+development_only,loan_grade,categorical,out_of_fold_5fold_unsmoothed_category_rate,25931,0,0,0.721389077999479,0.721389077999479,False
+development_only,cb_person_default_on_file,categorical,out_of_fold_5fold_unsmoothed_category_rate,25931,0,0,0.5779218717778841,0.5779218717778841,False

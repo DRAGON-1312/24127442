@@ -1,0 +1,7 @@
+gate,status,evidence
+G2-1,passed,See eligibility and schema CSVs
+G2-2,approved,a_remove_exact_duplicates_keep_first_then_stratified_split
+G2-3,approved,remove_person_emp_length_gt_person_age_only_preserve_other_values
+G2-4,approved_experiment_only,Observed combinations=42; greater_than_20=True; not added to base data
+G2-5,approved_development_only,Computed separately on prepared development only in Phase 2B
+G2-6,measured,See raw class distribution; no resampling

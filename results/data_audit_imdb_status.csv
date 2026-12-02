@@ -1,0 +1,2 @@
+dataset,revision,status,loading_mode,qualification_measured,approval,resolved_error
+stanfordnlp/imdb,e6281661ce1c48d982bc483cf8a173c1bbeb5d31,completed,streaming_fullscan,True,User approved full streaming scan of train/test only on 2026-12-02,ExpectedMoreSplitsError: unsupervised (non-streaming metadata)

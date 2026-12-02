@@ -1,0 +1,4 @@
+rule,violating_rows,percent_all_rows,evaluable_rows,not_evaluable_rows
+person_emp_length > person_age,2,0.006138547005923698,31686,895
+person_income <= 0,0,0.0,32581,0
+abs(loan_percent_income - loan_amnt/person_income) > 0.01,388,1.1908781191491973,32581,0

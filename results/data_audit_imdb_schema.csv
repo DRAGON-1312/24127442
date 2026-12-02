@@ -1,0 +1,5 @@
+column,dtype,role,missing_count,missing_percent,unique_nonmissing,source_split
+text,object,text,0,0.0,24904,train
+label,int64,target,0,0.0,2,train
+text,object,text,0,0.0,24801,test
+label,int64,target,0,0.0,2,test

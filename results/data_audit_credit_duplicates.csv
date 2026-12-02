@@ -1,0 +1,9 @@
+metric,value
+raw_rows,32581.0
+duplicate_rows_excluding_first,165.0
+rows_in_exact_duplicate_groups,330.0
+hypothetical_rows_after_exact_dedup,32416.0
+conflicting_feature_groups,0.0
+rows_in_conflicting_feature_groups,0.0
+default_percent_raw,21.816396059052824
+default_percent_hypothetical_exact_dedup,21.868830207305034

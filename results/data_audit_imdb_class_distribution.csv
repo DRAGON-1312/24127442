@@ -1,0 +1,9 @@
+dataset,stage,label,count,percent
+imdb,raw_train,0,12500,50.0
+imdb,raw_train,1,12500,50.0
+imdb,raw_test,0,12500,50.0
+imdb,raw_test,1,12500,50.0
+imdb,prescribed_dedup_train_in_memory,0,12432,49.91969161580469
+imdb,prescribed_dedup_train_in_memory,1,12472,50.08030838419531
+imdb,prescribed_dedup_test_in_memory,0,12405,49.8653374603047
+imdb,prescribed_dedup_test_in_memory,1,12472,50.1346625396953

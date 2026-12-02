@@ -1,0 +1,5 @@
+gate,decision,design,approval
+G2-2,a_remove_exact_duplicates_keep_first_then_stratified_split,V3.2,explicit_user_request
+G2-3,remove_person_emp_length_gt_person_age_only_preserve_other_values,V3.2,explicit_user_request
+G2-4,approve_intent_grade_experiment_4_6_only,V3.2,explicit_user_request
+G2-5,diagnose_on_development_only_no_automatic_feature_removal,V3.2,explicit_user_request

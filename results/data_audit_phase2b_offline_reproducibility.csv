@@ -1,0 +1,6 @@
+check,observed,passed
+offline_network_and_DNS_calls,0,True
+fresh_output_checksums_identical,27,True
+prepared_dataframes_identical,5,True
+artifact_metadata_and_hashes_valid,9,True
+persisted_credit_split_row_ids_match,32414,True
