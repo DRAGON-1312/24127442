@@ -518,3 +518,67 @@ final documentation corrections.
 **Deferred to Phase 7:** native Linux numerical verification, cross-platform
 numerical tolerance and staging cleanup. The historical native Linux text-only
 check above is separate from the deferred numerical verification.
+
+
+## Checkpoint 4A.2 ? Outlier detection and treatment (Section 4.4)
+
+Implemented against the assignment, Design V3.5 and the approved Phase 4A
+Implementation Specification, limited by the current request to Section 4.4.
+The confirmed pre-existing deletion of the Phase 2?3 history was restored from
+accepted HEAD 6d3e3b8. No other earlier README history was rewritten.
+
+Full development: 25,931 rows, seven numeric features. Descriptive MICE +
+StandardScaler is separate from fold-local treatment CV. Detection counts:
+IQR 4,505 (17.373028%); Z-score 1,426 (5.499209%); IF at .01/.05/.1:
+260 / 1,297 / 2,593; LOF at 10/20/50: 37 / 49 / 81; DBSCAN: 118 (0.455054%).
+DBSCAN explicitly includes self in the 14-neighbour query, with linear 0.99
+quantile eps=2.0375440089963037. Common space has 416 duplicate rows beyond
+the first (832 participating rows, 25,515 unique points).
+
+| Treatment | Mean F1-macro | Fold sample SD | Gap to maximum |
+| --- | ---: | ---: | ---: |
+| Keep | 0.781834620128 | 0.007997349164 | 0.002253089787 |
+| Capping | 0.784087709915 | 0.007669032810 | 0 |
+| Remove | 0.781050315340 | 0.009454461443 | 0.003037394575 |
+
+**Selected: Keep**, the simplest method within 0.005 of the maximum unrounded
+mean F1. Saved CSV values determine selection; displayed rounding does not.
+All 15 treatment-folds preserve every validation row. Remove deletes 208
+training rows per fold; retained class counts and Capping train/validation cell
+counts appear in the CV CSV and Notebook 02. No correlation columns were dropped.
+The first completed uncached full invocation measured 20.864 seconds on the
+single-thread reference CPU setup. Full detector/CV warnings: zero. The complete
+project's 90-minute runtime target remains unverified.
+
+Notebook 02 contains executed theory/formulas, all rates, Jaccard and size bounds,
+63 KS tests with one planned BH family, D/pi, k-distance curve, overlap matrices,
+fold details, selection arithmetic and analytical Markdown. Nested before/after
+samples invalidate ordinary independent-sample KS inference; BH does not repair
+this. IF rates are imposed approximately by contamination; DBSCAN's high-quantile
+heuristic tends toward about 1% noise or less. LOF auto uses offset -1.5. Jaccard
+is bounded by set-size ratios. Remove uses IF and Capping uses IQR, so their F1
+difference confounds detector and treatment. No verified anomaly labels exist.
+
+Reproduce the full experiment or all checkpoint checks from repository root:
+
+```powershell
+.venv/Scripts/python.exe -B -m src.tabular --outlier --full
+.venv/Scripts/python.exe -B -m src.tabular --outlier --verify --full
+```
+
+The verifier appends `4A2_` evidence to `results/tabular_phase4_verification.csv`
+while retaining its eleven accepted rows. Tests cover independent scoring and
+selection arithmetic, fit-ID leakage checks, X/y alignment, validation-row
+preservation, empty branches, cache invalidation/corruption, deterministic
+uncached smoke repetitions, isolated approved recovery, two fresh full kernels,
+original/checkpoint TOC warnings-as-errors builds and `git diff --check`.
+Heavy evidence and logs use `data/processed/{full,fast}/phase4/outlier/`; seven
+approved `results/tabular_outlier_*.csv` files hold the full measured outputs.
+Smoke results cannot overwrite these files or supply an accepted selection.
+
+Accepted raw/prepared data, splits/folds, Phase 1?3 outputs and 4A.1 CSVs retain
+bytes and mtimes; the original verification evidence is retained. Section 4.3
+is validated and loaded without rewriting accepted experiment artifacts.
+Native Linux numerical checks remain deferred to Phase 7 as previously recorded.
+Checkpoint 4A.2 stops here for approval; Section 4.5 onward is not implemented.
+No commit, push or publication has been performed.

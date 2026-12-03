@@ -1,7 +1,7 @@
 """Checkpoint 4A.1: independent preparation validation and paired imputation.
 
 Only approved analysis libraries and Python's standard library are imported.
-No outlier/scaling experiment or classifier selection is implemented here.
+Section 4.4 adds isolated descriptive detection and fold-local treatment CV.
 """
 import hashlib
 import importlib.metadata
@@ -717,7 +717,8 @@ def verify_notebook_and_book(base):
     launcher = ("import asyncio,sys; "
                 "asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy()) if sys.platform=='win32' else None; "
                 "from nbconvert.nbconvertapp import main; main()")
-    hashes = {name: sha256_file(config.ROOT / name) for name in config.PHASE4_RESULTS}
+    checked_results = config.PHASE4_RESULTS + config.PHASE4_OUTLIER_RESULTS
+    hashes = {name: sha256_file(config.ROOT / name) for name in checked_results}
     for attempt in (1, 2):
         execute(f"fresh_kernel_{attempt}", [sys.executable, "-B", "-c", launcher, "--to", "notebook", "--execute",
                 "--inplace", "book/02_preprocessing_tabular.ipynb", "--ExecutePreprocessor.timeout=1800"])
@@ -726,7 +727,7 @@ def verify_notebook_and_book(base):
         require([cell["execution_count"] for cell in cells] == list(range(1, len(cells) + 1)), "Notebook cell order")
         require(not any(out["output_type"] == "error" for cell in cells for out in cell["outputs"]), "Notebook error output")
         require("".join("".join(out.get("text", [])) for out in cells[0]["outputs"]) == "FAST=False\n", "Notebook mode")
-        require({name: sha256_file(config.ROOT / name) for name in config.PHASE4_RESULTS} == hashes, "Fresh-kernel CSV differences")
+        require({name: sha256_file(config.ROOT / name) for name in checked_results} == hashes, "Fresh-kernel CSV differences")
     builder = Path(sys.executable).parent / ("jupyter-book.exe" if os.name == "nt" else "jupyter-book")
     execute("book_existing_toc", [str(builder), "build", "book", "--all", "--warningiserror", "--keep-going",
                                 "--path-output", str(base / "book_existing")])
@@ -983,14 +984,659 @@ def run_checkpoint_verification(full=False, live=False):
     return pd.DataFrame(records)
 
 
+# Section 4.4. These imports use only the already pinned, approved libraries.
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.ensemble import IsolationForest
+from sklearn.neighbors import LocalOutlierFactor, NearestNeighbors
+from sklearn.cluster import DBSCAN
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import f1_score
+from scipy.stats import ks_2samp
+from statsmodels.stats.multitest import multipletests
+from imblearn import FunctionSampler
+from imblearn.pipeline import Pipeline
+import ast
+
+
+def imputation_prerequisite(fast=False):
+    """Reuse accepted reconstruction evidence without rewriting its bytes/mtimes."""
+    if fast:
+        return run_imputation_review(fast=True)
+    validate_phase2_inputs()
+    result = {name: pd.read_csv(config.ROOT / f"results/tabular_imputation_{name}.csv",
+                               float_precision="round_trip")
+              for name in ("summary", "folds", "diagnostics", "selection")}
+    compare_accepted_science(result)
+    result.update(elapsed_seconds=0., cache_hits=40)
+    print("Validated accepted 4A.1 reconstruction evidence; no artifacts rewritten.")
+    return result
+
+
+def numeric_columns(X):
+    return [c for c in config.CREDIT_NUMERIC if c in X]
+
+
+def categorical_columns(X):
+    return [c for c in config.CREDIT_CATEGORICAL if c in X]
+
+
+def check_named(X, y=None, finite=False):
+    require(isinstance(X, pd.DataFrame) and X.index.is_unique and X.columns.is_unique,
+            "Named unique DataFrame required")
+    require(set(X.columns) <= set(config.CREDIT_NUMERIC + config.CREDIT_CATEGORICAL), "Predictor schema")
+    if y is not None:
+        require(isinstance(y, pd.Series) and X.index.equals(y.index) and y.isin([0, 1]).all(), "X/y alignment")
+    if finite:
+        require(np.isfinite(X[numeric_columns(X)].to_numpy(dtype=float)).all(), "Nonfinite numeric input")
+
+
+class CorrelationFilter(TransformerMixin, BaseEstimator):
+    """Resolve all pairs from the original pairwise-complete train matrices."""
+    def fit(self, X, y=None):
+        check_named(X, y)
+        columns = numeric_columns(X)
+        self.pearson_ = X[columns].corr(method="pearson")
+        self.spearman_ = X[columns].corr(method="spearman")
+        mean = self.spearman_.abs().where(~np.eye(len(columns), dtype=bool)).mean()
+        dropped = set()
+        for i, a in enumerate(columns):
+            for b in columns[i + 1:]:
+                if abs(self.pearson_.at[a, b]) > .9 or abs(self.spearman_.at[a, b]) > .9:
+                    dropped.add(a if mean[a] > mean[b] else b)
+        self.dropped_columns_ = [c for c in columns if c in dropped]
+        self.feature_names_in_ = list(X.columns)
+        self.fit_ids_ = X.index.tolist()
+        return self
+
+    def transform(self, X):
+        check_named(X)
+        require(list(X.columns) == self.feature_names_in_, "Correlation schema changed")
+        return X.drop(columns=self.dropped_columns_).copy()
+
+
+class NumericImputer(TransformerMixin, BaseEstimator):
+    def __init__(self, method="mice"):
+        self.method = method
+
+    def fit(self, X, y=None):
+        check_named(X, y)
+        self.columns_ = numeric_columns(X)
+        self.fit_ids_ = X.index.tolist()
+        self.imputer_ = None
+        if self.columns_:
+            require(X[self.columns_].notna().any().all(), "All-missing training column")
+            self.imputer_ = make_imputer(self.method)
+            self.imputer_.fit(X[self.columns_])
+        return self
+
+    def transform(self, X):
+        check_named(X)
+        require(numeric_columns(X) == self.columns_, "Imputer schema changed")
+        result = X.copy()
+        if self.columns_:
+            result[self.columns_] = self.imputer_.transform(X[self.columns_])
+        check_named(result, finite=True)
+        return result
+
+
+class IQRCapping(TransformerMixin, BaseEstimator):
+    def fit(self, X, y=None):
+        check_named(X, y, finite=True)
+        self.columns_ = numeric_columns(X)
+        self.fit_ids_ = X.index.tolist()
+        q = X[self.columns_].quantile([.25, .75], interpolation="linear")
+        spread = q.loc[.75] - q.loc[.25]
+        self.lower_ = q.loc[.25] - 1.5 * spread
+        self.upper_ = q.loc[.75] + 1.5 * spread
+        return self
+
+    def transform(self, X):
+        check_named(X, finite=True)
+        result = X.copy()
+        result[self.columns_] = X[self.columns_].clip(self.lower_, self.upper_, axis=1)
+        return result
+
+
+def remove_training_outliers(X, y):
+    check_named(X, y, finite=True)
+    columns = numeric_columns(X)
+    keep = (IsolationForest(contamination=.01, random_state=42).fit_predict(X[columns]) != -1
+            if columns else np.ones(len(X), dtype=bool))
+    result, labels = X.loc[keep].copy(), y.loc[keep].copy()
+    check_named(result, labels, finite=True)
+    require(set(labels) == {0, 1}, "Removal lost a training class")
+    return result, labels
+
+
+def treatment_pipeline(treatment, imputer="mice"):
+    require(treatment in config.PHASE4_TREATMENTS, "Unknown treatment")
+    return Pipeline([
+        ("correlation", CorrelationFilter()), ("imputer", NumericImputer(imputer)),
+        ("treatment", IQRCapping() if treatment == "Capping" else
+         FunctionSampler(func=remove_training_outliers, validate=False) if treatment == "Remove" else "passthrough"),
+        ("preprocess", ColumnTransformer([
+            ("numeric", StandardScaler(), numeric_columns),
+            ("categorical", OneHotEncoder(handle_unknown="ignore"), categorical_columns)])),
+        ("classifier", LogisticRegression(max_iter=2000, random_state=42))])
+
+
+def select_treatment(cv, fast=False):
+    require(set(cv.treatment) == set(config.PHASE4_TREATMENTS), "Incomplete treatments")
+    scores = {}
+    for name in config.PHASE4_TREATMENTS:
+        rows = cv.loc[cv.treatment.eq(name)]
+        require(len(rows) == 5 and set(rows.fold) == set(range(1, 6)), "Incomplete five-fold treatment")
+        require(np.isfinite(rows.f1_macro).all(), "Invalid required F1")
+        scores[name] = float(np.mean(rows.f1_macro.to_numpy(dtype=np.float64)))
+    maximum = max(scores.values())
+    eligible = [name for name in config.PHASE4_TREATMENTS if scores[name] >= maximum - .005]
+    chosen = eligible[0]
+    return pd.DataFrame([{"treatment": name, "mean_f1_macro": scores[name],
+                          "std_f1_macro": float(cv.loc[cv.treatment.eq(name), "f1_macro"].std(ddof=1)),
+                          "maximum_mean": maximum, "gap_to_maximum": maximum - scores[name],
+                          "tolerance": .005, "within_tolerance": name in eligible,
+                          "selected": name == chosen and not fast, "provisional_choice": name == chosen,
+                          "accepted_full": not fast, "FAST": fast,
+                          "rule": "unrounded_mean_ge_max_minus_0.005; Keep<Capping<Remove"}
+                         for name in config.PHASE4_TREATMENTS])
+
+
+def outlier_cache_read(base, identity, schema, rows):
+    path = Path(base) / (fingerprint(identity) + ".csv")
+    try:
+        meta = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
+        require(meta["identity"] == identity and meta["status"] == "complete" and
+                meta["sha256"] == sha256_file(path), "identity/status/checksum")
+        frame = pd.read_csv(path, float_precision="round_trip")
+        require(meta["columns"] == schema == frame.columns.tolist() and
+                type(meta["rows"]) is int and meta["rows"] == len(frame) == rows, "schema/rows")
+        require(isinstance(meta["details"], dict), "details")
+        details = meta["details"]
+        if "seconds" in details:
+            require(type(details["seconds"]) in (int, float) and np.isfinite(details["seconds"]) and details["seconds"] >= 0,
+                    "timing")
+            require(type(details["warnings"]) is list and all(type(w) is dict and set(w) == {"category", "message"}
+                    and all(type(v) is str for v in w.values()) for w in details["warnings"]), "warnings")
+        if "row_id" in schema:
+            require(frame.row_id.is_unique and np.isfinite(frame.row_id).all(), "row IDs")
+        if "outlier" in schema:
+            require(frame.outlier.isin([0, 1]).all(), "flags")
+            require(set(details) == {"seconds", "warnings", "eps"}, "detector details")
+            if identity.get("detector") == "DBSCAN":
+                require(type(details["eps"]) in (int, float) and np.isfinite(details["eps"]) and details["eps"] > 0
+                        and np.isfinite(frame.kdistance).all()
+                        and details["eps"] == float(np.quantile(frame.kdistance, .99)), "DBSCAN distance/eps")
+        elif "row_id" in schema:
+            require(np.isfinite(frame.drop(columns="row_id").to_numpy(dtype=float)).all(), "common space values")
+        if "f1_macro" in schema:
+            require(np.isfinite(frame.f1_macro).all() and frame.f1_macro.between(0, 1).all(), "F1")
+            require(frame.fold.iloc[0] == identity["fold"] and frame.treatment.iloc[0] == identity["treatment"], "fold/treatment")
+            require(frame.predicted_rows.iloc[0] == frame.validation_rows.iloc[0] > 0 and
+                    frame.remaining_class_0.iloc[0] > 0 and frame.remaining_class_1.iloc[0] > 0 and
+                    frame.remaining_class_0.iloc[0] + frame.remaining_class_1.iloc[0] + frame.removed_rows.iloc[0] == frame.train_rows.iloc[0], "row/class counts")
+            prediction = Path(base).parent / "predictions" / (fingerprint(identity) + ".csv")
+            require(sha256_file(prediction) == details["prediction_sha256"], "prediction checksum")
+        return frame, meta["details"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        if path.exists() or path.with_suffix(".meta.json").exists():
+            print("Invalid Section 4.4 cache; recomputing:", path.name)
+        return None
+
+
+def outlier_cache_write(base, identity, frame, details):
+    path = Path(base) / (fingerprint(identity) + ".csv")
+    write_csv(path, frame)
+    write_json(path.with_suffix(".meta.json"), {"identity": identity, "status": "complete",
+               "sha256": sha256_file(path), "columns": frame.columns.tolist(), "rows": len(frame),
+               "details": details})
+
+
+def jaccard_tables(flags):
+    names = list(flags.columns)
+    similarity, bounds = pd.DataFrame(index=names, columns=names, dtype=float), pd.DataFrame(index=names, columns=names, dtype=float)
+    for a in names:
+        for b in names:
+            union, largest = (flags[a] | flags[b]).sum(), max(flags[a].sum(), flags[b].sum())
+            similarity.at[a, b] = (flags[a] & flags[b]).sum() / union if union else np.nan
+            bounds.at[a, b] = min(flags[a].sum(), flags[b].sum()) / largest if largest else np.nan
+    return similarity, bounds
+
+
+def removal_ks(C, flags):
+    records = []
+    for name in flags:
+        keep, pi = ~flags[name], float(flags[name].mean())
+        for feature in C:
+            reason = "no removal" if pi == 0 else "all rows removed" if pi == 1 else ""
+            D, p = (np.nan, np.nan) if reason else ks_2samp(C[feature], C.loc[keep, feature])
+            records.append({"detector": name, "feature": feature, "D": D, "p_value": p,
+                            "pi": pi, "D_over_pi": D / pi if not reason else np.nan,
+                            "before_rows": len(C), "after_rows": int(keep.sum()), "undefined_reason": reason})
+    result = pd.DataFrame(records)
+    valid = result.p_value.notna()
+    result["p_bh_63"] = np.nan
+    # Retain the full planned family when tests are undefined: placeholders p=1
+    # enter BH, then undefined rows are restored to NaN with explicit reasons.
+    adjusted = multipletests(result.p_value.fillna(1.), method="fdr_bh")[1]
+    result.loc[valid, "p_bh_63"] = adjusted[valid]
+    result["planned_family_size"] = len(result)
+    return result
+
+
+def _capture_warnings(action):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        value = action()
+    records = [{"category": w.category.__name__, "message": str(w.message)} for w in caught]
+    for record in records:
+        print(record["category"] + ": " + record["message"])
+    return value, records
+
+
+def run_outlier_review(fast=None, use_cache=True):
+    started = time.perf_counter()
+    fast = config.PHASE4_FAST if fast is None else fast
+    require(type(fast) is bool, "FAST must be bool")
+    prerequisite = imputation_prerequisite(False)
+    imputer = prerequisite["selection"].selected_imputer.iloc[0]
+    require(imputer == "mice", "Accepted imputer changed")
+    frame, folds = load_development()
+    if fast:
+        ids = make_sample_ids(frame, folds)
+        frame, folds = frame.loc[ids], folds.loc[ids]
+    base = config.PROCESSED_DIR / ("fast" if fast else "full") / "phase4/outlier"
+    base.mkdir(parents=True, exist_ok=True)
+    sample = pd.DataFrame({"row_id": frame.index, "validation_fold": folds.to_numpy()})
+    write_csv(base / "sample_ids.csv", sample)
+    identity = parameter_metadata({"step": "4.4", "FAST": fast, "design": config.PHASE4_OUTLIER_DESIGN,
+        "input_design": "V3.2", "SEED": 42, "source": source_contract(config.ROOT),
+        "dependencies": {name: canonical_text_sha256(config.ROOT / name) for name in
+                         ("data/processed/full/credit_development.csv", "data/processed/credit_cv_folds.csv",
+                          "data/processed/credit_split.csv", "results/tabular_imputation_selection.csv")},
+        "sample": fingerprint(sample.to_dict("list")), "features": list(config.CREDIT_NUMERIC + config.CREDIT_CATEGORICAL),
+        "imputer": imputer, "implementation": fingerprint([ast.dump(node) for node in
+            ast.parse(Path(__file__).read_text(encoding="utf-8")).body if isinstance(node, (ast.FunctionDef, ast.ClassDef))
+            and node.name not in ("run_outlier_verification", "verify_notebook_and_book", "run_checkpoint_verification")]),
+        "environment": {p: importlib.metadata.version(p) for p in
+                        ("numpy", "pandas", "scikit-learn", "scipy", "statsmodels", "imbalanced-learn")},
+        "python": platform.python_version(), "threads": {n: os.environ[n] for n in THREAD_ENV}})
+    # Descriptive branch: all seven numeric features, no CorrelationFilter or y.
+    t = time.perf_counter()
+    numeric = frame[list(config.CREDIT_NUMERIC)]
+    def common_space():
+        fitted = make_imputer(imputer).fit(numeric)
+        filled = fitted.transform(numeric)
+        return pd.DataFrame(StandardScaler().fit_transform(filled), index=numeric.index, columns=numeric.columns)
+    common_identity = {**identity, "branch": "common_space", "parameters": parameter_metadata(make_imputer(imputer).get_params()),
+                       "scaler": StandardScaler().get_params()}
+    common_cached = outlier_cache_read(base / "common", common_identity, ["row_id", *numeric.columns], len(numeric)) if use_cache else None
+    if common_cached:
+        common_payload, common_details = common_cached
+        require(common_payload.row_id.tolist() == numeric.index.tolist(), "Common-space IDs")
+        C = common_payload.set_index("row_id")
+        common_warnings = common_details["warnings"]
+    else:
+        C, common_warnings = _capture_warnings(common_space)
+        common_details = {"warnings": common_warnings, "seconds": time.perf_counter() - t}
+        outlier_cache_write(base / "common", common_identity, C.reset_index(), common_details)
+    require(np.isfinite(C.to_numpy()).all(), "Nonfinite common space")
+    diagnostics = [{"branch": "description", "item": "common_space", "seconds": common_details["seconds"],
+                    "warnings": json.dumps(common_warnings), "details": json.dumps({
+                        "rows": len(C), "dimensions": C.shape[1], "duplicate_rows_beyond_first": int(C.duplicated().sum()),
+                        "rows_in_duplicate_groups": int(C.duplicated(keep=False).sum()),
+                        "unique_points": len(C.drop_duplicates())})}]
+    flags, rates, attempts = pd.DataFrame(index=C.index), [], []
+    kdistance, eps = None, None
+    for name in config.PHASE4_OUTLIER_METHODS:
+        t = time.perf_counter()
+        estimator = (IsolationForest(contamination=float(name.split("-")[1]), random_state=42) if name.startswith("IF-") else
+                     LocalOutlierFactor(n_neighbors=int(name.split("-")[1]), contamination="auto") if name.startswith("LOF-") else
+                     DBSCAN(min_samples=14) if name == "DBSCAN" else None)
+        params = estimator.get_params() if estimator is not None else {"factor": 1.5, "quantile": "linear"} if name == "IQR" else {"threshold": 3., "ddof": 0}
+        item = parameter_metadata({**identity, "branch": "descriptive", "detector": name, "parameters": params,
+                                  "space_hash": fingerprint(C.to_dict("split")),
+                                  "dbscan_eps_rule": "linear quantile 0.99 of explicit kneighbors(C)[:,13]"})
+        schema = ["row_id", "outlier", "kdistance"]
+        cached = outlier_cache_read(base / "descriptive", item, schema, len(C)) if use_cache else None
+        if cached:
+            payload, details = cached
+            require(payload.row_id.tolist() == C.index.tolist() and payload.outlier.isin([0, 1]).all(), "Cached detector alignment/flags")
+        else:
+            def detect():
+                distance = np.full(len(C), np.nan)
+                effective_eps = None
+                if name == "IQR":
+                    q = C.quantile([.25, .75]); spread = q.loc[.75] - q.loc[.25]
+                    mask = ((C < q.loc[.25] - 1.5 * spread) | (C > q.loc[.75] + 1.5 * spread)).any(axis=1).to_numpy()
+                elif name == "Z-score":
+                    sd = C.std(ddof=0).replace(0, np.nan)
+                    mask = ((C - C.mean()).div(sd).abs() > 3).any(axis=1).to_numpy()
+                elif name == "DBSCAN":
+                    distance = NearestNeighbors(n_neighbors=14).fit(C).kneighbors(C)[0][:, 13]
+                    effective_eps = float(np.quantile(distance, .99, method="linear"))
+                    require(effective_eps > 0, "DBSCAN eps nonpositive")
+                    mask = DBSCAN(eps=effective_eps, min_samples=14).fit_predict(C) == -1
+                else:
+                    mask = estimator.fit_predict(C) == -1
+                return mask, distance, effective_eps
+            (mask, distance, effective_eps), caught = _capture_warnings(detect)
+            payload = pd.DataFrame({"row_id": C.index, "outlier": np.asarray(mask, dtype=int), "kdistance": distance})
+            details = {"seconds": time.perf_counter() - t, "warnings": caught, "eps": effective_eps}
+            outlier_cache_write(base / "descriptive", item, payload, details)
+        for w in details["warnings"] if cached else []:
+            print("cached", w)
+        flags[name] = payload.outlier.to_numpy(dtype=bool)
+        if name == "DBSCAN":
+            kdistance, eps = payload.kdistance.to_numpy(), details["eps"]
+            require(np.isfinite(kdistance).all() and eps > 0 and eps == float(np.quantile(kdistance, .99)), "Cached eps")
+        rates.append({"detector": name, "rows": len(C), "outliers": int(flags[name].sum()),
+                      "rate": float(flags[name].mean()), "compute_seconds": details["seconds"],
+                      "warning_count": len(details["warnings"]), "eps": details["eps"]})
+        diagnostics.append({"branch": "description", "item": name, "seconds": details["seconds"],
+                            "warnings": json.dumps(details["warnings"]), "details": json.dumps(item["parameters"])})
+        attempts.append({"branch": "description", "item": name, "cache_hit": bool(cached), "key": fingerprint(item)})
+        print(f"{'SMOKE' if fast else 'FULL'} {name}: {rates[-1]['outliers']}/{len(C)}; cache={bool(cached)}", flush=True)
+    jaccard, bounds = jaccard_tables(flags)
+    ks = removal_ks(C, flags)
+    cv_records = []
+    X, y = frame.drop(columns=config.CREDIT_TARGET), frame[config.CREDIT_TARGET]
+    for treatment in config.PHASE4_TREATMENTS:
+        for fold, train, validation in iter_manifest_folds(X, folds):
+            pipeline = treatment_pipeline(treatment, imputer)
+            params = {name: parameter_metadata(estimator.get_params(deep=False))
+                      for name, estimator in pipeline.steps if estimator != "passthrough" and name != "preprocess"}
+            # FunctionSampler's func is represented by its stable source name.
+            if "treatment" in params and "func" in params["treatment"]:
+                params["treatment"]["func"] = "remove_training_outliers"
+            encoder_params = OneHotEncoder(handle_unknown="ignore").get_params()
+            encoder_params["dtype"] = "numpy.float64"
+            params["preprocess"] = {"numeric": StandardScaler().get_params(), "categorical": encoder_params}
+            item = parameter_metadata({**identity, "branch": "treatment_cv", "treatment": treatment, "fold": fold,
+                    "parameters": params, "train_ids": fingerprint(train.index.tolist()),
+                    "validation_ids": fingerprint(validation.index.tolist())})
+            schema = ["treatment", "fold", "f1_macro", "train_rows", "validation_rows", "predicted_rows",
+                      "removed_rows", "remaining_class_0", "remaining_class_1", "capped_train_cells", "capped_validation_cells",
+                      "numeric_columns", "categorical_columns", "dropped_columns", "compute_seconds", "warning_count", "warnings"]
+            cached = outlier_cache_read(base / "cv", item, schema, 1) if use_cache else None
+            if cached:
+                table, detail = cached
+                record = table.iloc[0].to_dict()
+                require(record["treatment"] == treatment and record["fold"] == fold and
+                        np.isfinite(record["f1_macro"]) and 0 <= record["f1_macro"] <= 1 and
+                        record["train_rows"] == len(train) and record["validation_rows"] == record["predicted_rows"] == len(validation), "CV cache scores/counts")
+            else:
+                t = time.perf_counter()
+                def fit_and_score():
+                    pipeline.fit(train, y.loc[train.index])
+                    prediction = pipeline.predict(validation)
+                    require(len(prediction) == len(validation) and np.isfinite(prediction).all(), "Validation row preservation")
+                    probability = pipeline.predict_proba(validation)[:, 1]
+                    require(np.isfinite(probability).all(), "Nonfinite probabilities")
+                    return prediction, probability
+                (prediction, probability), caught = _capture_warnings(fit_and_score)
+                corr, imp = pipeline.named_steps["correlation"], pipeline.named_steps["imputer"]
+                require(corr.fit_ids_ == imp.fit_ids_ == train.index.tolist(), "Fold-local fitting")
+                a, b = imp.transform(corr.transform(train)), imp.transform(corr.transform(validation))
+                check_named(a, y.loc[a.index], finite=True)
+                remaining, labels, cap_train, cap_val = a, y.loc[a.index], 0, 0
+                if treatment == "Remove":
+                    # Reapply the same deterministic sampler solely for diagnostics.
+                    remaining, labels = remove_training_outliers(a, labels)
+                elif treatment == "Capping":
+                    cap = pipeline.named_steps["treatment"]
+                    require(cap.fit_ids_ == train.index.tolist(), "Capping train IDs")
+                    cap_train = int((cap.transform(a)[numeric_columns(a)] != a[numeric_columns(a)]).sum().sum())
+                    cap_val = int((cap.transform(b)[numeric_columns(b)] != b[numeric_columns(b)]).sum().sum())
+                require(pipeline.named_steps["classifier"].n_features_in_ >= 1, "Empty classifier matrix")
+                record = dict(zip(schema, [treatment, fold, float(f1_score(y.loc[validation.index], prediction, average="macro", zero_division=0)),
+                    len(train), len(validation), len(prediction), len(a) - len(remaining), int(labels.eq(0).sum()), int(labels.eq(1).sum()),
+                    cap_train, cap_val, json.dumps(numeric_columns(a)), json.dumps(categorical_columns(a)),
+                    json.dumps(corr.dropped_columns_), time.perf_counter() - t, len(caught), json.dumps(caught)]))
+                trace = pd.DataFrame({"row_id": validation.index, "truth": y.loc[validation.index].to_numpy(), "prediction": prediction, "probability": probability})
+                write_csv(base / "predictions" / (fingerprint(item) + ".csv"), trace)
+                detail = {"train_ids_hash": fingerprint(train.index.tolist()), "retained_ids_hash": fingerprint(remaining.index.tolist()),
+                          "validation_ids_hash": fingerprint(validation.index.tolist()), "prediction_sha256": sha256_file(base / "predictions" / (fingerprint(item) + ".csv"))}
+                outlier_cache_write(base / "cv", item, pd.DataFrame([record], columns=schema), detail)
+            trace_path = base / "predictions" / (fingerprint(item) + ".csv")
+            require(sha256_file(trace_path) == detail["prediction_sha256"], "CV prediction checksum")
+            trace = pd.read_csv(trace_path, float_precision="round_trip")
+            require(trace.row_id.tolist() == validation.index.tolist() and np.array_equal(trace.truth, y.loc[validation.index]) and
+                    float(f1_score(trace.truth, trace.prediction, average="macro", zero_division=0)) == record["f1_macro"], "Independent F1/alignment")
+            cv_records.append(record)
+            diagnostics.append({"branch": "treatment_cv", "item": f"{treatment}/{fold}", "seconds": record["compute_seconds"],
+                                "warnings": record["warnings"], "details": json.dumps(detail, sort_keys=True)})
+            attempts.append({"branch": "treatment_cv", "item": f"{treatment}/{fold}", "cache_hit": bool(cached), "key": fingerprint(item)})
+            print(f"{'SMOKE' if fast else 'FULL'} {treatment}/{fold}: F1={record['f1_macro']:.12g}, removed={record['removed_rows']}, cache={bool(cached)}", flush=True)
+    cv = pd.DataFrame(cv_records)
+    selection = select_treatment(cv, fast)
+    tables = {"rates": pd.DataFrame(rates), "jaccard": jaccard.rename_axis("detector").reset_index(),
+              "jaccard_bounds": bounds.rename_axis("detector").reset_index(), "ks": ks, "cv": cv,
+              "diagnostics": pd.DataFrame(diagnostics), "selection": selection}
+    out = base if fast else config.RESULTS_DIR
+    for name, table in tables.items():
+        path = out / f"tabular_outlier_{name}.csv"
+        payload = table.to_csv(index=False, lineterminator="\n").encode()
+        if not path.exists() or path.read_bytes() != payload:
+            atomic_bytes(path, payload)
+    elapsed = time.perf_counter() - started
+    write_json(base / "run.json", {"identity": identity, "attempts": attempts, "elapsed_seconds": elapsed,
+               "accepted_full": not fast, "selected_treatment": selection.loc[selection.selected, "treatment"].tolist()})
+    print(selection.to_string(index=False))
+    print(f"Section 4.4 invocation seconds={elapsed:.3f}")
+    return {**tables, "C": C, "flags": flags, "kdistance": kdistance, "eps": eps,
+            "elapsed_seconds": elapsed, "attempts": attempts}
+
+
+def run_outlier_verification(full=True, inherited=True):
+    """Checkpoint 4A.2 acceptance, preserving all accepted verifier rows."""
+    from unittest import mock
+    base = config.PROCESSED_DIR / "full/phase4/outlier"
+    base.mkdir(parents=True, exist_ok=True)
+    records = []
+    accepted_path = config.RESULTS_DIR / "tabular_phase4_verification.csv"
+    accepted = pd.read_csv(accepted_path, float_precision="round_trip")
+    accepted = accepted.loc[~accepted.check.str.startswith("4A2_")]
+
+    def check(name, action, evidence):
+        start = time.perf_counter()
+        action()
+        records.append({"check": "4A2_" + name, "status": "PASS", "seconds": time.perf_counter() - start,
+                        "evidence": evidence})
+        write_csv(accepted_path, pd.concat([accepted, pd.DataFrame(records)], ignore_index=True))
+        print("PASS 4A2_" + name, flush=True)
+
+    def rejects(action):
+        try:
+            action()
+        except (ValueError, OSError):
+            return
+        raise AssertionError("Expected rejection")
+
+    def arithmetic():
+        flags = pd.DataFrame({"a": [True, True, False, False], "b": [False, True, True, False],
+                              "empty": [False] * 4, "all": [True] * 4})
+        j, bound = jaccard_tables(flags)
+        require(j.at["a", "b"] == 1 / 3 and bound.at["a", "b"] == 1 and
+                bound.at["a", "all"] == .5 and np.isnan(j.at["empty", "empty"]), "Jaccard arithmetic")
+        C = pd.DataFrame({"x": [0., 1., 2., 3.]})
+        ks = removal_ks(C, flags)
+        require(ks.loc[ks.detector.eq("a"), "D"].iloc[0] == .5 and
+                ks.loc[ks.detector.isin(["all", "empty"]), "D"].isna().all(), "Nested KS arithmetic/undefined")
+        require((ks.D.dropna() <= ks.loc[ks.D.notna(), "pi"] + 1e-14).all(), "KS bound")
+        def score_table(values):
+            return pd.DataFrame([{"treatment": name, "fold": f, "f1_macro": value}
+                for name, value in zip(config.PHASE4_TREATMENTS, values) for f in range(1, 6)])
+        def winner(values):
+            table = select_treatment(score_table(values))
+            return table.loc[table.selected, "treatment"].iloc[0]
+        require(winner([.8, .804, .805]) == "Keep", "Inclusive tolerance")
+        require(winner([.799, .804, .805]) == "Capping", "Simplicity order")
+        require(winner([.79, .79, .805]) == "Remove", "Maximum")
+        require(winner([.8, .8, .8]) == "Keep", "Exact tie")
+        threshold = float(np.float64(.805) - np.float64(.005))
+        require(winner([threshold, .805, .805]) == "Keep", "Unrounded boundary inclusion")
+        require(winner([float(np.nextafter(threshold, -np.inf)), .805, .805]) == "Capping", "Unrounded nextafter boundary exclusion")
+        rejects(lambda: select_treatment(score_table([.8, .8, .8]).iloc[:-1]))
+        require(not select_treatment(score_table([.8, .8, .8]), fast=True).selected.any(), "Smoke accepted selection")
+        X = pd.DataFrame({config.CREDIT_NUMERIC[0]: [0., 1., 2., 3., 100.],
+                          config.CREDIT_NUMERIC[1]: [2.] * 5}, index=range(5))
+        cap = IQRCapping().fit(X)
+        require(cap.lower_.iloc[0] == -2. and cap.upper_.iloc[0] == 6. and cap.transform(X).iloc[-1, 0] == 6., "Linear IQR fences")
+        z = ((X - X.mean()).div(X.std(ddof=0).replace(0, np.nan)).abs() > 3)
+        require(not z.iloc[:, 1].any(), "Constant z-score")
+        distance = NearestNeighbors(n_neighbors=14).fit(np.arange(20.).reshape(-1, 1)).kneighbors(np.arange(20.).reshape(-1, 1))[0]
+        require(distance[0, 0] == 0. and distance[0, 13] == 13., "Explicit self-inclusive 14th distance")
+        zeros = np.zeros((20, 7))
+        eps = float(np.quantile(NearestNeighbors(n_neighbors=14).fit(zeros).kneighbors(zeros)[0][:, 13], .99))
+        rejects(lambda: require(eps > 0, "DBSCAN eps nonpositive"))
+    check("mathematical_edge_selection", arithmetic, "Independent Jaccard/size bounds, nested KS, undefined sets, IQR, constant Z, explicit 14-neighbor self query; unrounded inclusive tolerance and smoke exclusion")
+
+    def leakage():
+        frame, folds = load_development()
+        ids = make_sample_ids(frame, folds)
+        X = frame.loc[ids].drop(columns=config.CREDIT_TARGET)
+        y = frame.loc[ids, config.CREDIT_TARGET]
+        train = X.loc[folds.loc[ids].ne(1)]
+        val = X.loc[folds.loc[ids].eq(1)]
+        changed = val.copy()
+        changed.loc[:, numeric_columns(changed)] = 1e9
+        changed.loc[:, categorical_columns(changed)] = "UNSEEN"
+        for name in config.PHASE4_TREATMENTS:
+            pipeline = treatment_pipeline(name)
+            pipeline.fit(train, y.loc[train.index])
+            a = pipeline.predict(val)
+            before = pipeline.named_steps["classifier"].coef_.copy()
+            b = pipeline.predict(changed)
+            require(len(a) == len(b) == len(val), "Validation rows removed")
+            np.testing.assert_array_equal(before, pipeline.named_steps["classifier"].coef_)
+            for step in ("correlation", "imputer") + (("treatment",) if name == "Capping" else ()):
+                require(pipeline.named_steps[step].fit_ids_ == train.index.tolist(), "Validation entered fit")
+            corr = pipeline.named_steps["correlation"]
+            mean = corr.spearman_.abs().where(~np.eye(len(corr.spearman_), dtype=bool)).mean()
+            expected = set()
+            columns = list(corr.spearman_.columns)
+            for i, a in enumerate(columns):
+                for b in columns[i+1:]:
+                    if max(abs(corr.pearson_.at[a, b]), abs(corr.spearman_.at[a, b])) > .9:
+                        expected.add(a if mean[a] > mean[b] else b)
+            require(set(corr.dropped_columns_) == expected, "Original-matrix correlation rule")
+        cat = train[categorical_columns(train)]
+        for name in config.PHASE4_TREATMENTS:
+            pipeline = treatment_pipeline(name).fit(cat, y.loc[cat.index])
+            require(len(pipeline.predict(val[cat.columns])) == len(val), "Empty numeric branch")
+        numeric = train[numeric_columns(train)]
+        require(len(treatment_pipeline("Keep").fit(numeric, y.loc[numeric.index]).predict(val[numeric.columns])) == len(val), "Empty categorical branch")
+        rejects(lambda: check_named(train, y.loc[train.index].iloc[::-1]))
+    check("leakage_alignment_dynamic_branches", leakage, "Extreme/unseen validation perturbation cannot change fitted state; train-ID traces; validation keeps every row; original correlation matrix; numeric/categorical empty branches; misalignment rejection")
+
+    def cache_cases():
+        folder = base / "verification_cache"
+        identity = {"FAST": True, "source": "a", "fold": 1, "upstream": "mice", "seed": 42}
+        table = pd.DataFrame({"row_id": [1, 2], "outlier": [0, 1], "kdistance": [1., 2.]})
+        schema = table.columns.tolist()
+        details = {"seconds": 1., "warnings": [], "eps": 2.}
+        outlier_cache_write(folder, identity, table, details)
+        require(outlier_cache_read(folder, identity, schema, 2) is not None, "Good cache miss")
+        path = folder / (fingerprint(identity) + ".csv")
+        sidecar = path.with_suffix(".meta.json")
+        good = json.loads(sidecar.read_text())
+        for bad in (None, [], {}, {**good, "status": "partial"}, {**good, "rows": True},
+                    {**good, "columns": ["bad"]}, {**good, "details": None},
+                    {**good, "details": {"seconds": -1, "warnings": []}}):
+            atomic_bytes(sidecar, json.dumps(bad).encode())
+            require(outlier_cache_read(folder, identity, schema, 2) is None, "Malformed cache accepted")
+        for key in identity:
+            require(outlier_cache_read(folder, {**identity, key: "changed"}, schema, 2) is None, "Dependency change reused cache")
+        outlier_cache_write(folder, identity, table, details)
+        atomic_bytes(path, b"corruption")
+        require(outlier_cache_read(folder, identity, schema, 2) is None, "Corruption accepted")
+    check("cache_metadata_dependencies_corruption", cache_cases, "Checksum, metadata roots/types/schema/status, incomplete writes, mode/source/fold/upstream/seed invalidation")
+
+    if inherited:
+        original_write = write_csv
+        def redirected(path, frame):
+            return original_write(base / "inherited_verification.csv" if Path(path) == accepted_path else path, frame)
+        with mock.patch.object(sys.modules[__name__], "write_csv", redirected):
+            inherited_results = run_checkpoint_verification(full=False)
+        check("inherited_recovery", lambda: require(inherited_results.status.eq("PASS").all(), "Inherited failure"),
+              "Retained 4A.1 verifier rerun: staged missing/corrupt recovery, LF/CRLF simulation, cold-clone simulated transport, raw integrity, imputation smoke/cache; accepted evidence redirected and preserved")
+
+    first, second = run_outlier_review(True, use_cache=False), run_outlier_review(True, use_cache=False)
+    def smoke_equal():
+        for name in ("rates", "cv", "diagnostics", "jaccard", "jaccard_bounds", "ks", "selection"):
+            columns = [c for c in first[name] if c not in ("seconds", "compute_seconds")]
+            pd.testing.assert_frame_equal(first[name][columns], second[name][columns], check_exact=True)
+        pd.testing.assert_frame_equal(first["flags"], second["flags"], check_exact=True)
+        require(not second["selection"].selected.any(), "Smoke selected")
+    check("uncached_smoke_determinism", smoke_equal, "Two independent 2,000-row runs, nine configurations and all 15 treatment-folds; exact science equality; original restricted manifest; provisional only")
+    smoke_base = config.PROCESSED_DIR / "fast/phase4/outlier"
+    attempt = next(a for a in second["attempts"] if a["branch"] == "treatment_cv")
+    atomic_bytes(smoke_base / "cv" / (attempt["key"] + ".meta.json"), b"null")
+    third = run_outlier_review(True)
+    check("smoke_cache_recompute", lambda: require(sum(a["cache_hit"] for a in third["attempts"]) == 23, "Expected 23 hits"),
+          "One malformed CV sidecar recomputed; other eight/nine descriptive and fourteen CV items reused (24 total items)")
+
+    if full:
+        result = run_outlier_review(False)
+        def full_arithmetic():
+            require(len(result["ks"]) == 63 and len(result["rates"]) == 9 and len(result["cv"]) == 15, "Missing configurations/tests")
+            require((result["ks"].D <= result["ks"].pi + 1e-12).all(), "Nested D > pi")
+            require(np.nanmax(result["jaccard"].iloc[:, 1:].to_numpy() - result["jaccard_bounds"].iloc[:, 1:].to_numpy()) <= 1e-12, "Jaccard > size bound")
+            for attempt in result["attempts"]:
+                if attempt["branch"] != "treatment_cv":
+                    continue
+                trace = pd.read_csv(base / "predictions" / (attempt["key"] + ".csv"))
+                scores = []
+                for label in (0, 1):
+                    tp = ((trace.truth == label) & (trace.prediction == label)).sum()
+                    fp = ((trace.truth != label) & (trace.prediction == label)).sum()
+                    fn = ((trace.truth == label) & (trace.prediction != label)).sum()
+                    scores.append(2 * tp / (2 * tp + fp + fn))
+                name, fold = attempt["item"].split("/")
+                actual = result["cv"].loc[result["cv"].treatment.eq(name) & result["cv"].fold.eq(int(fold)), "f1_macro"].iloc[0]
+                require(abs(np.mean(scores) - actual) < 1e-15, "Independent confusion-count F1")
+        check("full_detection_cv_arithmetic", full_arithmetic, "25,931 rows; nine detectors; 63 KS/BH; 15 manifest-fold scores independently reconstructed from confusion counts; nested and size bounds")
+        check("fresh_kernels_book_diff", lambda: verify_notebook_and_book(base / "build_verification"),
+              "Two fresh full kernels; original and checkpoint TOCs; warnings-as-errors builds; git diff --check")
+
+    def preservation():
+        before = json.loads((base / "preservation_before.json").read_text())
+        for name, metadata in before.items():
+            if name.replace("\\", "/") == "results/tabular_phase4_verification.csv":
+                continue
+            path = config.ROOT / name
+            require(sha256_file(path) == metadata["sha256"] and path.stat().st_mtime_ns == metadata["mtime_ns"], "Accepted artifact changed: " + name)
+        # These accepted ignored artifacts predate the initial task snapshot;
+        # their scientific hashes are independently fixed by the accepted code.
+        phase4 = base.parent
+        for name, expected in (("mask.csv", config.PHASE4_ACCEPTED_SCIENCE["mask_sha256"]),
+                               ("sample_ids.csv", config.PHASE4_ACCEPTED_SCIENCE["sample_sha256"])):
+            path = phase4 / name
+            require(sha256_file(path) == expected and path.stat().st_mtime_ns <= (base / "preservation_before.json").stat().st_mtime_ns,
+                    "Accepted 4A.1 mask/sample changed")
+        require((phase4 / "run.json").stat().st_mtime_ns <= (base / "preservation_before.json").stat().st_mtime_ns,
+                "Accepted 4A.1 run record rewritten")
+        current = pd.read_csv(accepted_path, float_precision="round_trip")
+        pd.testing.assert_frame_equal(current.iloc[:len(accepted)].reset_index(drop=True), accepted.reset_index(drop=True), check_exact=True)
+    check("accepted_artifact_preservation", preservation, "Original 71-entry snapshot: 70 files byte/mtime identical; original eleven verification rows retained verbatim in values and order; accepted 4A.1 mask/sample hashes exact and original mtimes predate task; run record not rewritten")
+    return pd.DataFrame(records)
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--outlier", action="store_true", help="Section 4.4 only")
     arguments = parser.parse_args()
-    if arguments.verify:
+    if arguments.outlier and arguments.verify:
+        run_outlier_verification(full=arguments.full)
+    elif arguments.outlier:
+        run_outlier_review(fast=False, use_cache=not arguments.full)
+    elif arguments.verify:
         run_checkpoint_verification(full=arguments.full, live=arguments.live)
     elif arguments.live:
         base = config.PROCESSED_DIR / "full/phase4/review_fixes"

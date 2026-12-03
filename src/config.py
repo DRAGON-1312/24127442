@@ -104,6 +104,13 @@ REQUIRED_RESULTS = DATA_AUDIT_RESULTS + PHASE2B_RESULTS + [OFFLINE_VERIFICATION_
 
 # Experiment mode is independent of the immutable Phase 2 FAST=False contract.
 PHASE4_FAST = False
+PHASE4_OUTLIER_DESIGN = "V3.5"
+PHASE4_OUTLIER_METHODS = ("IQR", "Z-score", "IF-0.01", "IF-0.05", "IF-0.1",
+                          "LOF-10", "LOF-20", "LOF-50", "DBSCAN")
+PHASE4_TREATMENTS = ("Keep", "Capping", "Remove")
+PHASE4_OUTLIER_RESULTS = [f"results/tabular_outlier_{name}.csv" for name in
+                         ("rates", "jaccard", "jaccard_bounds", "ks", "cv", "diagnostics", "selection")]
+REQUIRED_RESULTS += PHASE4_OUTLIER_RESULTS
 PHASE4_DESIGN = "V3.4"
 PHASE4_CLARIFICATION = "4A.1-review-2"
 PHASE4_CANDIDATES = ("mean", "median", "most_frequent", "knn3", "knn5", "knn10", "mice")

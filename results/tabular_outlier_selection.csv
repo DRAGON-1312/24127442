@@ -1,0 +1,4 @@
+treatment,mean_f1_macro,std_f1_macro,maximum_mean,gap_to_maximum,tolerance,within_tolerance,selected,provisional_choice,accepted_full,FAST,rule
+Keep,0.7818346201275137,0.007997349164463062,0.7840877099148803,0.0022530897873666023,0.005,True,True,True,True,False,unrounded_mean_ge_max_minus_0.005; Keep<Capping<Remove
+Capping,0.7840877099148803,0.007669032810348645,0.7840877099148803,0.0,0.005,True,False,False,True,False,unrounded_mean_ge_max_minus_0.005; Keep<Capping<Remove
+Remove,0.781050315339803,0.009454461443350276,0.7840877099148803,0.0030373945750773457,0.005,True,False,False,True,False,unrounded_mean_ge_max_minus_0.005; Keep<Capping<Remove

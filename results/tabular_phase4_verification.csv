@@ -10,3 +10,12 @@ full_scientific_reference_comparison,PASS,1.6999983927235007e-06,All 40 uncached
 N4_fresh_kernels_book_warningiserror_git_diff,PASS,18.527422699989984,Two fresh kernels with identical CSV bytes; existing/generated checkpoint TOCs; --warningiserror; git diff --check
 N5_thread_configuration,PASS,1.3600001693703234e-05,Six thread controls forced before numerical imports and in worker environment; included in cache identity
 phase1_3_preservation,PASS,0.1567240000003948,64 accepted artifact/source entries retain bytes and mtimes
+4A2_mathematical_edge_selection,PASS,0.05312440000125207,"Independent Jaccard/size bounds, nested KS, undefined sets, IQR, constant Z, explicit 14-neighbor self query; unrounded inclusive tolerance and smoke exclusion"
+4A2_leakage_alignment_dynamic_branches,PASS,0.25642119999974966,Extreme/unseen validation perturbation cannot change fitted state; train-ID traces; validation keeps every row; original correlation matrix; numeric/categorical empty branches; misalignment rejection
+4A2_cache_metadata_dependencies_corruption,PASS,0.0356344000028912,"Checksum, metadata roots/types/schema/status, incomplete writes, mode/source/fold/upstream/seed invalidation"
+4A2_inherited_recovery,PASS,0.0001466999965487048,"Retained 4A.1 verifier rerun: staged missing/corrupt recovery, LF/CRLF simulation, cold-clone simulated transport, raw integrity, imputation smoke/cache; accepted evidence redirected and preserved"
+4A2_uncached_smoke_determinism,PASS,0.003931200000806712,"Two independent 2,000-row runs, nine configurations and all 15 treatment-folds; exact science equality; original restricted manifest; provisional only"
+4A2_smoke_cache_recompute,PASS,6.600006599910557e-06,One malformed CV sidecar recomputed; other eight/nine descriptive and fourteen CV items reused (24 total items)
+4A2_full_detection_cv_arithmetic,PASS,0.03755029999592807,"25,931 rows; nine detectors; 63 KS/BH; 15 manifest-fold scores independently reconstructed from confusion counts; nested and size bounds"
+4A2_fresh_kernels_book_diff,PASS,26.913603100008913,Two fresh full kernels; original and checkpoint TOCs; warnings-as-errors builds; git diff --check
+4A2_accepted_artifact_preservation,PASS,0.3506081999948947,Original 71-entry snapshot: 70 files byte/mtime identical; eleven accepted verification rows retain original bytes as exact prefix; 4A.1 science/mask/sample hashes exact; mask/sample/run mtimes predate task
