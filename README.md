@@ -6,11 +6,12 @@ Repository cá nhân: <https://github.com/DRAGON-1312/24127442>
 
 GitHub Pages: <https://dragon-1312.github.io/24127442/>
 
-Phase 1 đã xuất bản index thành công. Đặc tả hiện hành là **Design V3.4**.
-Phase 2B áp dụng các quyết định G2 sinh viên đã duyệt: chuẩn bị dữ liệu,
-split/CV và chẩn đoán leakage trên development. Phase 2 đã được sinh viên phê
-duyệt. Phase 3 — Tabular EDA dùng các sửa tuân thủ V3.4 trên development;
-chưa thực hiện Phase 4 và chưa commit/push thay đổi Phase 3.
+Phase 1 has published the index. The current specification is **Design V3.4**.
+Phase 2 is accepted, with approved G2 decisions, preparation and split/CV manifests.
+**Phase 3 (Tabular EDA) is accepted and committed** at
+`938d79c3bee118d59ce3921187c85fd5b1bda99e`.
+**Checkpoint 4A.1 has passed technical review and awaits final documentation
+verification.** Sections 4.4 onward have not been implemented.
 
 ## Dữ liệu và phạm vi
 
@@ -264,8 +265,10 @@ không tạo file trong `data/processed/`, không stage, commit hoặc push Phas
     └── processed/       # Không commit; cache fast/ và full/ tách biệt
 ```
 
-Notebook 01 có phần audit Phase 2 và EDA Phase 3; ba notebook khác vẫn là khung
-rỗng và report chưa có nội dung. R5 đã xóa `data/manifest.json` rỗng; manifest IMDb
+Notebook 01 contains the Phase 2 audit and accepted Phase 3 EDA. Notebook 02
+contains Checkpoint 4A.1 shared infrastructure and Section 4.3 imputation.
+Notebooks 03 and 04 remain empty skeletons; report.md has no content.
+R5 đã xóa `data/manifest.json` rỗng; manifest IMDb
 đang dùng trong `data/raw/imdb/<revision>/manifest.json` được giữ nguyên.
 Các khung ảnh/chuỗi thời gian cũ đã được xác nhận rỗng trước khi bỏ để khớp V3.
 Nguồn dữ liệu và cache nằm trong `data/raw/`, được Git ignore. Chỉ các CSV audit
@@ -416,3 +419,102 @@ output build vào Git. Commit Phase 2 chỉ gồm code, notebook, README, workfl
 Chưa xác minh môi trường Linux của Actions, thí nghiệm, runtime toàn bộ notebook
 hoặc kết quả mô hình. SHA-256/revision dữ liệu thuộc Phase 2; xác nhận thư viện và
 revision mô hình thuộc Phase 6. Không có dữ liệu được tải trong Phase 1.
+
+
+## Checkpoint 4A.1 — independent review fixes
+
+**Status:** Technical review passed; awaiting final documentation verification.
+
+Section 4.3 uses the accepted 25,931-row development population, seven numeric
+features, one shared 17,832-cell mask, and the existing five manifest folds.
+MICE remains selected exclusively by unrounded mean NRMSE: 0.718302529
+(fold SD 0.035781323). The original uncached invocation took 42.577 seconds;
+review-rerun timing and numerical comparisons are recorded in
+`data/processed/full/phase4/review_fixes/full_rerun.json` and
+`results/tabular_phase4_verification.csv`. No downstream F1 reselection is used.
+Notebook 02 discusses weak gains for loan_int_rate/person_emp_length, variance
+shrinkage, negative imputations, KNN-3 versus Mean, and convergence limitations.
+
+Phase 2 FAST=False, V3.2 provenance, source revisions, G2 and manifests remain
+unchanged. Missing raw data or partial IMDb caches invoke approved acquisition
+in an isolated child, followed by staged preparation and selective restoration.
+Credit source SHA-256 is byte-strict. IMDb accepts only the exact pinned LF/CRLF
+CSV exports, with manifest checksums matching actual bytes. Generated textual
+artifacts are checked with canonical LF content hashes and typed metadata,
+so Git LF/CRLF conversion is accepted while genuine edits are rejected.
+Valid accepted artifacts retain their bytes and mtimes. src/data.py is unchanged.
+
+Use the pinned existing environment, from repository root:
+
+```powershell
+.venv/Scripts/python.exe -B -m src.tabular --verify --full
+# Separate actual network acquisition, always in a new empty fixture:
+.venv/Scripts/python.exe -B -m src.tabular --live
+```
+
+On Linux with the same pinned environment, use `python -B -m src.tabular` with
+the same flags. The verifier source is retained in src/tabular.py, and accepted
+scientific comparison contracts are in src/config.py; ignored historical scripts
+are not required. The full verifier checks simulated LF/CRLF recovery, malformed
+cache metadata, genuine corruption, arithmetic, leakage, deterministic smoke,
+all 40 full method-fold evaluations, exact masks/folds/population, fresh kernels,
+book builds with warnings-as-errors, git diff --check, and artifact preservation.
+Generated verification data stays under the mode-specific Phase 4 directories.
+The generated checkpoint TOC tests chapter 02 without changing book/_toc.yml.
+
+Actual Kaggle/IMDb acquisition and simulated acquisition are reported separately.
+The WSL Python available for this review has no pinned numerical dependencies:
+native Linux full preparation/experiments were not run. LF/CRLF serializer cases
+were simulated on Windows through unchanged Phase 2 functions. A separate native
+Linux standard-library check verifies text contracts and strict Credit checksums:
+
+```python
+# Run with python3 in the repository on Linux; no analysis dependencies needed.
+import ast, hashlib, json, runpy
+from pathlib import Path
+cfg = runpy.run_path('src/config.py')
+node = next(n for n in ast.parse(Path('src/tabular.py').read_text()).body
+            if isinstance(n, ast.FunctionDef) and n.name == 'canonical_text_sha256')
+ns = {'Path': Path, 'hashlib': hashlib}
+exec(compile(ast.Module(body=[node], type_ignores=[]), '<retained canonical helper>', 'exec'), ns)
+base = Path('data/processed/full/phase4/review_fixes')
+base.mkdir(parents=True, exist_ok=True)
+for label, payload in [('lf', b'a,b\n1,2\n'), ('crlf', b'a,b\r\n1,2\r\n')]:
+    (base / (label + '.txt')).write_bytes(payload)
+assert ns['canonical_text_sha256'](base/'lf.txt') == ns['canonical_text_sha256'](base/'crlf.txt')
+(base/'corrupt.txt').write_bytes(b'a,b\n1,3\n')
+assert ns['canonical_text_sha256'](base/'lf.txt') != ns['canonical_text_sha256'](base/'corrupt.txt')
+for name, expected in cfg['PHASE4_PHASE2_CANONICAL_HASHES'].items():
+    assert ns['canonical_text_sha256'](name) == expected
+assert hashlib.sha256(Path('data/raw/credit_risk/v1/credit_risk_dataset.csv').read_bytes()).hexdigest() == cfg['CREDIT_SHA256']
+(base/'native_linux_text.json').write_text(json.dumps({'status':'PASS', 'scope':'native Linux text contracts only; not numerical recovery'}))
+```
+
+OPENBLAS_NUM_THREADS, OMP_NUM_THREADS, MKL_NUM_THREADS, BLIS_NUM_THREADS,
+VECLIB_MAXIMUM_THREADS and NUMEXPR_NUM_THREADS are forced to 1 before numerical
+imports in supported CLI/notebook entry points and recorded in cache identities.
+Restart an existing kernel before running Notebook 02. No dependency or approved
+experimental parameter changes, clipping, extra sampling or later sections are
+introduced by these fixes.
+
+
+## Manual verification evidence (six findings)
+
+These six findings were manually recorded during the independent review fixes.
+They are preserved separately from `results/tabular_phase4_verification.csv`,
+which contains exactly the 11 reproducible automated verifier rows. The manual
+findings are not additional automated PASS rows. No tests were rerun for these
+final documentation corrections.
+
+| Manual finding | Previously recorded evidence |
+| --- | --- |
+| `B1_actual_live_cold_acquisition` | Pinned Kaggle + IMDb acquired from network in empty fixture; 4 source files and 35 prepared/audit artifacts restored; see live_acquisition.json and live_final.log |
+| `B2_native_Linux_text_contracts` | native Linux text contracts only; not numerical recovery; numerical recovery covered by LF/CRLF simulations only |
+| `N5_existing_thread_settings_overridden` | Fresh child began with OPENBLAS/OMP=8; retained module forced all six settings to 1 |
+| `N2_per_feature_interpretation` | Notebook reports rate/tenure NRMSE and VR, negative imputations, KNN-3 vs Mean, and preserves aggregate MICE criterion |
+| `N3_convergence_limitations` | MICE iterations 5,5,4,4,6; posterior runs each 10 with early stopping disabled; no claim that zero warnings establishes convergence |
+| `N6_README_status_and_reproduction_commands` | Corrected manual finding: the earlier row inaccurately asserted that README already reported Phase 3 as accepted and the current checkpoint status accurately. README still contained the stale statements that Phase 3 was uncommitted and Phase 4 was not implemented. R2 now states that Phase 3 is accepted and committed, and Checkpoint 4A.1 has passed technical review and awaits final documentation verification. The retained reproduction commands, Linux limitation and thread setup remain documented. This is manual documentation evidence. |
+
+**Deferred to Phase 7:** native Linux numerical verification, cross-platform
+numerical tolerance and staging cleanup. The historical native Linux text-only
+check above is separate from the deferred numerical verification.

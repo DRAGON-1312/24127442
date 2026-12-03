@@ -1,0 +1,12 @@
+check,status,seconds,evidence
+B2_LF_checkout_recovery,PASS,13.365420800007996,SIMULATED platform serialization; approved Phase 2 functions; content corruption rejected; valid mtimes preserved
+B1_LF_empty_clone_simulated,PASS,9.213047800003553,"SIMULATED remote transport only; approved full 25,000-row/split acquisition, audits and preparation"
+B2_CRLF_checkout_recovery,PASS,18.489713500006477,SIMULATED platform serialization; approved Phase 2 functions; content corruption rejected; valid mtimes preserved
+B1_CRLF_empty_clone_simulated,PASS,11.5493174999865,"SIMULATED remote transport only; approved full 25,000-row/split acquisition, audits and preparation"
+N1_malformed_sidecars_and_corruption,PASS,0.4491994999989401,"Null, arrays, scalar roots, missing fields, invalid field types, invalid warnings/iterations, genuine data corruption"
+A4_arithmetic_masks_folds_leakage_ties_failures,PASS,0.2324383999948622,"Independent ddof=1 arithmetic, real-NaN exclusion, zero SD, deterministic samples/masks, validation perturbation"
+N1_recompute_malformed_entry_smoke_determinism,PASS,9.999930625781417e-07,Two uncached smoke runs match exactly; malformed sidecar recomputed; all 40 methods/folds complete
+full_scientific_reference_comparison,PASS,1.6999983927235007e-06,All 40 uncached folds; original scientific columns match at 12 decimals; max mean NRMSE difference=0.0; masks/folds/population exact; MICE selected
+N4_fresh_kernels_book_warningiserror_git_diff,PASS,18.527422699989984,Two fresh kernels with identical CSV bytes; existing/generated checkpoint TOCs; --warningiserror; git diff --check
+N5_thread_configuration,PASS,1.3600001693703234e-05,Six thread controls forced before numerical imports and in worker environment; included in cache identity
+phase1_3_preservation,PASS,0.1567240000003948,64 accepted artifact/source entries retain bytes and mtimes
