@@ -111,6 +111,25 @@ PHASE4_TREATMENTS = ("Keep", "Capping", "Remove")
 PHASE4_OUTLIER_RESULTS = [f"results/tabular_outlier_{name}.csv" for name in
                          ("rates", "jaccard", "jaccard_bounds", "ks", "cv", "diagnostics", "selection")]
 REQUIRED_RESULTS += PHASE4_OUTLIER_RESULTS
+PHASE4_SCALERS = ("Standard", "MinMax", "Robust", "Quantile-uniform", "Quantile-normal", "Rule")
+PHASE4_SCALING_RESULTS = [f"results/tabular_scaling_{name}.csv" for name in
+                         ("levene", "cv", "choices", "selection")]
+REQUIRED_RESULTS += PHASE4_SCALING_RESULTS
+# Accepted upstream selections and canonical LF result contracts at 038d144.
+PHASE4_SCALING_UPSTREAM = {"imputer": "mice", "treatment": "Keep"}
+PHASE4_SCALING_UPSTREAM_HASHES = {
+    "results/tabular_imputation_diagnostics.csv": "0a19b23c03ee0b9b3866634946223bd9f8ed3a3a52871657cbf6ab500dd1eef3",
+    "results/tabular_imputation_folds.csv": "458037cfbe4112ed1a8b74a82eefb0b3933b0c21b4ed45907aa6ea8e65fbaca4",
+    "results/tabular_imputation_selection.csv": "dfc26032adfc90f5ac0a7e9efa880c3a88d3d93debfda736b737e820927e5b09",
+    "results/tabular_imputation_summary.csv": "c071d22fdc02c574a37444aa2f33897c3370cf78e9d34a5b9eec5cbf171889f0",
+    "results/tabular_outlier_cv.csv": "b8c3ae623912f061fcb595538309b2d5c92bf6b6885af455cd30620e45665049",
+    "results/tabular_outlier_diagnostics.csv": "35df059412c0c65416ab8ce25399f04c81a079a8e248ba7e669323370e2a3cc8",
+    "results/tabular_outlier_jaccard.csv": "d0e46d4baf2328ef68da114252c89dbf49787b1faa5cd44c5830674f2cd3298f",
+    "results/tabular_outlier_jaccard_bounds.csv": "dbd800f899df2e6f8446b97486845830e8ed8ccc4c0a61f29975a07bcdb05b8a",
+    "results/tabular_outlier_ks.csv": "78f91e9c1a23991a166c6ff030c45ab0a11ad2443dd6481b8d8946203eb2de82",
+    "results/tabular_outlier_rates.csv": "3e6100d6ab635f16fec968999611baa8fd225c25e37967c7bcd7bd1dff33d797",
+    "results/tabular_outlier_selection.csv": "150e40657ea26cd81ea860160ca6f1594ebd8a82a0a72038b8adc68514378696",
+}
 PHASE4_DESIGN = "V3.4"
 PHASE4_CLARIFICATION = "4A.1-review-2"
 PHASE4_CANDIDATES = ("mean", "median", "most_frequent", "knn3", "knn5", "knn10", "mice")

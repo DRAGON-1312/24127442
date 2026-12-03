@@ -1,0 +1,7 @@
+scaler,eligible,exclusion_reason,mean_f1_macro,std_f1_macro,n_folds,valid_folds,maximum_mean,gap_to_maximum,tolerance,within_tolerance,provisional_choice,selected,FAST,accepted_full,rule
+Standard,True,,0.7818346201275137,0.007997349164463062,5,5,0.7818346201275137,0.0,0.005,True,True,True,False,True,unrounded_mean_ge_max_minus_0.005; Standard<MinMax<Robust<Quantile-uniform<Quantile-normal<Rule
+MinMax,True,,0.7804529332330539,0.00751246173838933,5,5,0.7818346201275137,0.0013816868944598326,0.005,True,False,False,False,True,unrounded_mean_ge_max_minus_0.005; Standard<MinMax<Robust<Quantile-uniform<Quantile-normal<Rule
+Robust,True,,0.7816596285682247,0.008147115038259035,5,5,0.7818346201275137,0.00017499155928901722,0.005,True,False,False,False,True,unrounded_mean_ge_max_minus_0.005; Standard<MinMax<Robust<Quantile-uniform<Quantile-normal<Rule
+Quantile-uniform,True,,0.7505858427515163,0.010145933555340013,5,5,0.7818346201275137,0.031248777375997405,0.005,False,False,False,False,True,unrounded_mean_ge_max_minus_0.005; Standard<MinMax<Robust<Quantile-uniform<Quantile-normal<Rule
+Quantile-normal,True,,0.768376724838951,0.00926078661623301,5,5,0.7818346201275137,0.013457895288562671,0.005,False,False,False,False,True,unrounded_mean_ge_max_minus_0.005; Standard<MinMax<Robust<Quantile-uniform<Quantile-normal<Rule
+Rule,True,,0.7726075978579772,0.008942865033801093,5,5,0.7818346201275137,0.009227022269536533,0.005,False,False,False,False,True,unrounded_mean_ge_max_minus_0.005; Standard<MinMax<Robust<Quantile-uniform<Quantile-normal<Rule

@@ -582,3 +582,110 @@ is validated and loaded without rewriting accepted experiment artifacts.
 Native Linux numerical checks remain deferred to Phase 7 as previously recorded.
 Checkpoint 4A.2 stops here for approval; Section 4.5 onward is not implemented.
 No commit, push or publication has been performed.
+
+
+## Checkpoint 4A.3 - Scaling (Section 4.5)
+
+**Status: full technical verification complete; awaiting user approval.**
+Accepted baseline: 038d144089ac643f03e03c616dd7eccf37209244. Upstream MICE and
+Keep remain unchanged. Section 4.5 implements Standard, MinMax, Robust,
+Quantile-uniform, Quantile-normal and Rule with original F0 manifest folds,
+One-Hot and LogisticRegression(max_iter=2000, random_state=42). All Quantile
+branches use n_quantiles=1000, subsample=None, random_state=42. No library,
+holdout analysis or Section 4.6+ is introduced.
+
+| Scaler | Full mean F1-macro | Fold sample SD | Gap to maximum |
+| --- | ---: | ---: | ---: |
+| Standard | 0.781834620128 | 0.007997349164 | 0.000000000000 |
+| MinMax | 0.780452933233 | 0.007512461738 | 0.001381686894 |
+| Robust | 0.781659628568 | 0.008147115038 | 0.000174991559 |
+| Quantile-uniform | 0.750585842752 | 0.010145933555 | 0.031248777376 |
+| Quantile-normal | 0.768376724839 | 0.009260786616 | 0.013457895289 |
+| Rule | 0.772607597858 | 0.008942865034 | 0.009227022270 |
+
+**Selected: Standard.** Its unrounded mean is 0.7818346201275137, the maximum;
+the inclusive tolerance threshold is 0.7768346201275137. Standard, MinMax and
+Robust qualify. Standard is the first in the approved simplicity order. The
+Standard fold scores exactly match accepted 4A.2 Keep. No candidate is excluded.
+All six variants complete five valid evaluations and preserve all 25,931
+validation predictions per variant. No correlation column is dropped.
+
+The user completed the full experiment locally in **10.407396399998106 seconds**
+with all 36 descriptive/CV entries initially computed. Numeric warnings: **0**.
+The original run metadata is retained in user_full_run.json. Later fresh-kernel
+invocations reuse valid caches, and their elapsed times are separate. These
+timings do not establish the complete-project 90-minute runtime target.
+
+Descriptive analysis uses one full 25,931-row post-Keep population: class counts
+20,261 / 5,670 are unchanged. All 42 median-centred Levene tests and effect ratios
+are defined. BH covers one planned family of 42; 34 adjusted p-values are below
+0.05 (five each for Standard, MinMax, Robust and Quantile-uniform; seven each for
+Quantile-normal and Rule). Affine scalers preserve raw Levene p-values and
+class-1/class-0 mean absolute median-deviation ratios, including Rule's affine
+branches. Quantile transformations can change them. Significance and ratios near
+1 do not establish predictive superiority; regularized LogisticRegression can
+produce different F1 even under affine transformations with identical Levene
+results. Fold SD is descriptive, not a significance test.
+
+Descriptive and all five training-fold Rule fits agree: loan_amnt -> Robust,
+loan_int_rate -> MinMax; the other five features -> Quantile-normal. Full normality
+uses D'Agostino-Pearson and BH within each seven-feature family. All reject
+normality. Reported zero p-values reflect floating-point underflow. Income's IQR
+rate is below 5%, so skewness routes it to Quantile-normal; loan_amnt's rate is
+above 5%, so Robust takes precedence. With accepted Keep, no treatment-induced
+Rule switch is claimed. Capping/Remove could alter rates but are not rerun.
+Seven violin figures use one persisted deterministic 5,000-ID sample; fitting,
+Levene/normality and CV use all applicable rows. MICE uncertainty and source
+provenance limit interpretation/generalization. Notebook 02 contains full theory,
+formulas, measured tables, per-feature analysis, figures and limitations.
+
+Full output files:
+
+- results/tabular_scaling_levene.csv
+- results/tabular_scaling_cv.csv
+- results/tabular_scaling_choices.csv
+- results/tabular_scaling_selection.csv
+
+Heavy caches, prediction traces, shared IDs, progress.log, run.json and
+verification logs remain under data/processed/full/phase4/scaling/.
+User-run originals and finalization snapshots are retained there. Smoke evidence
+remains explicitly provisional under data/processed/fast/phase4/scaling/ and in
+seven 4A3_SMOKE_ verifier rows. It did not provide the full scaler selection.
+
+Final verification validates all source/prepared/upstream/mode/code/environment
+contracts, six variants, 30 scores, 42 Levene/BH tests and 5,000 shared IDs without
+model fitting. It independently reconstructs F1 from confusion counts, means,
+sample SDs, tolerance selection, Levene/effect/F-tail/BH arithmetic, Rule decisions
+and fitting-population hashes. Prior valid smoke tests cover leakage, unseen and
+extreme validation inputs, alignment, empty branches, undefined statistics,
+invalid/default candidate handling, deterministic repeats and cache corruption/
+invalidation/recovery; those valid experiments are not unnecessarily repeated.
+Two fresh full notebook kernels reuse all 36 scaling entries. Original/checkpoint
+TOCs build with warnings as errors, and git diff --check passes. All 15 accepted
+imputation/outlier/scaling CSVs retain bytes. The 548 previously accepted files
+and 108 user full-result/cache/prediction files retain bytes and mtimes; the 27
+prior accepted/smoke verification rows remain an exact byte prefix. New full
+acceptance evidence is appended as 4A3_FULL_ rows.
+
+Read-only validation of saved full outputs, from repository root:
+
+```powershell
+Set-Location -LiteralPath 'C:\HCMUS\Data Mining\Preprocessing\24127442'
+& .\.venv\Scripts\python.exe -B -u -X utf8 -m src.tabular --scaling --verify --full
+```
+
+Reproduce full technical acceptance using valid caches:
+
+```powershell
+& .\.venv\Scripts\python.exe -B -X utf8 -c "from src.tabular import run_scaling_full_verification; run_scaling_full_verification()"
+```
+
+It executes two fresh full notebook kernels and both saved-output builds, checks
+preservation and appends full verification evidence. It does not refit valid CV
+entries. For an explicitly requested experiment on missing/invalid new caches,
+use `.venv/Scripts/python.exe -B -u -X utf8 -m src.tabular --scaling --full`;
+completed valid entries remain reusable. Do not delete accepted caches.
+
+No specification blocker remains. Native Linux numerical checks and whole-project
+runtime remain deferred to Phase 7 as previously documented. Stop at Checkpoint
+4A.3 for approval. No commit, push, publication or Section 4.6+ is performed.

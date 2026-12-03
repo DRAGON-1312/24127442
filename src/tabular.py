@@ -718,6 +718,9 @@ def verify_notebook_and_book(base):
                 "asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy()) if sys.platform=='win32' else None; "
                 "from nbconvert.nbconvertapp import main; main()")
     checked_results = config.PHASE4_RESULTS + config.PHASE4_OUTLIER_RESULTS
+    # A later approved checkpoint can extend the same retained verifier without
+    # requiring its outputs when reproducing earlier checkpoints alone.
+    checked_results += [name for name in config.PHASE4_SCALING_RESULTS if (config.ROOT / name).is_file()]
     hashes = {name: sha256_file(config.ROOT / name) for name in checked_results}
     for attempt in (1, 2):
         execute(f"fresh_kernel_{attempt}", [sys.executable, "-B", "-c", launcher, "--to", "notebook", "--execute",
@@ -1624,6 +1627,888 @@ def run_outlier_verification(full=True, inherited=True):
     return pd.DataFrame(records)
 
 
+# Section 4.5 uses accepted upstream decisions; full execution is explicit in CLI.
+from sklearn.preprocessing import MinMaxScaler, RobustScaler, QuantileTransformer
+from scipy import stats
+
+
+def scaling_upstream():
+    """Read/validate accepted evidence; never rerun or rewrite accepted science."""
+    for name, expected in config.PHASE4_SCALING_UPSTREAM_HASHES.items():
+        require(canonical_text_sha256(config.ROOT / name) == expected, "Accepted upstream artifact changed: " + name)
+    imputation_prerequisite(False)
+    selected = pd.read_csv(config.RESULTS_DIR / "tabular_outlier_selection.csv")
+    require(selected.loc[selected.selected, "treatment"].tolist() == ["Keep"] and selected.accepted_full.all(),
+            "Accepted treatment changed")
+    require(config.PHASE4_SCALING_UPSTREAM == {"imputer": "mice", "treatment": "Keep"}, "Upstream scope changed")
+
+
+def outlier_prerequisite(fast=False):
+    """Notebook reuse of 4A.2 evidence without new full detector/CV executions."""
+    if fast:
+        return run_outlier_review(fast=True)
+    scaling_upstream()
+    base = config.PROCESSED_DIR / "full/phase4/outlier"
+    run = json.loads((base / "run.json").read_text(encoding="utf-8"))
+    require(run["accepted_full"] and run["selected_treatment"] == ["Keep"], "Accepted outlier run")
+    tables = {name: pd.read_csv(config.RESULTS_DIR / f"tabular_outlier_{name}.csv", float_precision="round_trip")
+              for name in ("rates", "jaccard", "jaccard_bounds", "ks", "cv", "diagnostics", "selection")}
+    common = None
+    for sidecar in (base / "common").glob("*.meta.json"):
+        meta = json.loads(sidecar.read_text(encoding="utf-8"))
+        identity = meta.get("identity", {})
+        if all(identity.get(k) == v for k, v in run["identity"].items()):
+            common = outlier_cache_read(base / "common", identity, ["row_id", *config.CREDIT_NUMERIC], 25931)
+            if common:
+                break
+    require(common is not None, "Accepted common-space cache unavailable; no upstream recomputation authorized")
+    C = common[0].set_index("row_id")
+    flags = pd.DataFrame(index=C.index)
+    distance, eps = None, None
+    for attempt in run["attempts"]:
+        if attempt["branch"] != "description":
+            continue
+        sidecar = base / "descriptive" / (attempt["key"] + ".meta.json")
+        identity = json.loads(sidecar.read_text(encoding="utf-8"))["identity"]
+        cached = outlier_cache_read(base / "descriptive", identity, ["row_id", "outlier", "kdistance"], len(C))
+        require(cached is not None and cached[0].row_id.tolist() == C.index.tolist(), "Accepted detector cache invalid")
+        flags[attempt["item"]] = cached[0].outlier.to_numpy(dtype=bool)
+        if attempt["item"] == "DBSCAN":
+            distance, eps = cached[0].kdistance.to_numpy(), cached[1]["eps"]
+    require(list(flags) == list(config.PHASE4_OUTLIER_METHODS), "Incomplete accepted detectors")
+    print("Validated accepted 4A.2 evidence; no artifacts rewritten or experiments rerun.")
+    return {**tables, "C": C, "flags": flags, "kdistance": distance, "eps": eps,
+            "elapsed_seconds": 0., "attempts": run["attempts"]}
+
+
+def rule_choice(p_bh, skewness, outlier_rate):
+    # Strict cutoffs match V3.5 section 4.1; undefined normality is not normal.
+    if np.isfinite(p_bh) and p_bh >= .05:
+        return "Standard"
+    if outlier_rate > .05:
+        return "Robust"
+    if np.isfinite(skewness) and abs(skewness) > 1:
+        return "Quantile-normal"
+    return "MinMax"
+
+
+def normality_diagnostics(X):
+    require(isinstance(X, pd.DataFrame) and X.columns.is_unique and X.index.is_unique,
+            "RuleScaler requires named numeric columns and unique IDs")
+    require(np.isfinite(X.to_numpy(dtype=float)).all(), "Nonfinite RuleScaler input")
+    records = []
+    for feature in X:
+        values = X[feature].to_numpy(dtype=float)
+        require(len(values) >= 3, "Insufficient RuleScaler observations")
+        reason = "constant feature: normality/skewness undefined" if np.ptp(values) == 0 else ""
+        if reason:
+            statistic, p, skewness = np.nan, np.nan, np.nan
+        else:
+            test = stats.shapiro(values) if len(values) <= 5000 else stats.normaltest(values)
+            statistic, p = float(test.statistic), float(test.pvalue)
+            skewness = float(stats.skew(values, bias=True))  # Match accepted EDA convention.
+        q1, q3 = np.quantile(values, [.25, .75], method="linear")
+        rate = float(np.mean((values < q1 - 1.5 * (q3 - q1)) | (values > q3 + 1.5 * (q3 - q1))))
+        records.append({"feature": feature, "n": len(values), "normality_test": "shapiro" if len(values) <= 5000 else "normaltest",
+                        "statistic": statistic, "p_value": p, "skewness": skewness,
+                        "iqr_outlier_rate": rate, "undefined_reason": reason})
+    table = pd.DataFrame(records, columns=["feature", "n", "normality_test", "statistic", "p_value", "skewness", "iqr_outlier_rate", "undefined_reason"])
+    table["p_bh"] = np.nan
+    if len(table):
+        valid = table.p_value.notna()
+        adjusted = multipletests(table.p_value.fillna(1.), method="fdr_bh")[1]
+        table.loc[valid, "p_bh"] = adjusted[valid]
+    table["chosen"] = [rule_choice(r.p_bh, r.skewness, r.iqr_outlier_rate) for r in table.itertuples()]
+    return table
+
+
+class RuleScaler(TransformerMixin, BaseEstimator):
+    """Fit rules and independent per-feature scalers on post-treatment train only."""
+    def fit(self, X, y=None):
+        self.feature_names_in_ = list(X.columns)
+        self.fit_ids_ = X.index.tolist()
+        self.diagnostics_ = normality_diagnostics(X)
+        self.chosen_ = self.diagnostics_.set_index("feature").chosen.to_dict()
+        self.scalers_ = {c: make_scaler(self.chosen_[c]).fit(X[[c]]) for c in X}
+        return self
+
+    def transform(self, X):
+        require(isinstance(X, pd.DataFrame) and list(X) == self.feature_names_in_ and X.index.is_unique,
+                "RuleScaler schema/alignment")
+        require(np.isfinite(X.to_numpy(dtype=float)).all(), "Nonfinite RuleScaler transform")
+        result = X.copy()
+        for c in X:
+            result[c] = self.scalers_[c].transform(X[[c]]).ravel()
+        require(np.isfinite(result.to_numpy()).all(), "Nonfinite scaling output")
+        return result
+
+    def get_feature_names_out(self, input_features=None):
+        return np.asarray(self.feature_names_in_, dtype=object)
+
+
+def make_scaler(name):
+    if name == "Standard":
+        return StandardScaler()
+    if name == "MinMax":
+        return MinMaxScaler()
+    if name == "Robust":
+        return RobustScaler()
+    if name in ("Quantile-uniform", "Quantile-normal"):
+        return QuantileTransformer(n_quantiles=1000, output_distribution=name.split("-")[1], subsample=None, random_state=42)
+    require(name == "Rule", "Unknown scaler")
+    return RuleScaler()
+
+
+def scaling_pipeline(name):
+    # Reuse accepted physical order and callable selectors; Keep is passthrough.
+    pipeline = treatment_pipeline("Keep", "mice")
+    pipeline.set_params(preprocess=ColumnTransformer([
+        ("numeric", make_scaler(name), numeric_columns),
+        ("categorical", OneHotEncoder(handle_unknown="ignore"), categorical_columns)]))
+    return pipeline
+
+
+def scaling_levene(X, y):
+    require(X.index.equals(y.index) and set(y) == {0, 1}, "Levene X/y classes/alignment")
+    records = []
+    for feature in X:
+        a, b = X.loc[y.eq(0), feature].to_numpy(), X.loc[y.eq(1), feature].to_numpy()
+        require(np.isfinite(a).all() and np.isfinite(b).all(), "Nonfinite Levene input")
+        mad0, mad1 = float(np.mean(np.abs(a - np.median(a)))), float(np.mean(np.abs(b - np.median(b))))
+        reason = "zero class-0 mean absolute median deviation" if mad0 == 0 else ""
+        effect = mad1 / mad0 if mad0 else np.nan
+        z = np.concatenate([np.abs(a - np.median(a)), np.abs(b - np.median(b))])
+        residual = ((np.abs(a - np.median(a)) - mad0) ** 2).sum() + ((np.abs(b - np.median(b)) - mad1) ** 2).sum()
+        undefined = "insufficient class observations" if min(len(a), len(b)) < 2 else "zero within-group absolute-deviation variance" if residual == 0 else ""
+        if undefined:
+            statistic, p = np.nan, np.nan
+        else:
+            test = stats.levene(a, b, center="median")
+            statistic, p = float(test.statistic), float(test.pvalue)
+            if not np.isfinite(statistic) or not np.isfinite(p):
+                statistic, p, undefined = np.nan, np.nan, "nonfinite Levene calculation"
+        records.append({"feature": feature, "statistic": statistic, "p_value": p,
+                        "effect_ratio_1_over_0": effect, "mean_abs_dev_0": mad0, "mean_abs_dev_1": mad1,
+                        "class_0_rows": len(a), "class_1_rows": len(b), "undefined_reason": undefined, "effect_reason": reason})
+    return pd.DataFrame(records)
+
+
+def select_scaler(cv, fast=False):
+    require(set(cv.scaler) == set(config.PHASE4_SCALERS), "Incomplete scaler candidates")
+    records = []
+    for name in config.PHASE4_SCALERS:
+        rows = cv.loc[cv.scaler.eq(name)]
+        require(len(rows) == 5 and set(rows.fold) == set(range(1, 6)), "Incomplete scaler folds")
+        valid = rows.status.eq("valid") & np.isfinite(rows.f1_macro) & rows.f1_macro.between(0, 1)
+        eligible = bool(valid.all())
+        reason = "; ".join(sorted(set(rows.loc[~valid, "reason"].fillna("invalid/nonfinite score").astype(str))))
+        records.append({"scaler": name, "eligible": eligible, "exclusion_reason": reason,
+                        "mean_f1_macro": float(np.mean(rows.f1_macro.to_numpy(dtype=np.float64))) if eligible else np.nan,
+                        "std_f1_macro": float(rows.f1_macro.std(ddof=1)) if eligible else np.nan,
+                        "n_folds": len(rows), "valid_folds": int(valid.sum())})
+    result = pd.DataFrame(records)
+    require(result.eligible.iloc[0] and result.eligible.any(), "Default Standard or all scaling candidates invalid; stop")
+    maximum = float(result.mean_f1_macro.max())
+    result["maximum_mean"] = maximum
+    result["gap_to_maximum"] = maximum - result.mean_f1_macro
+    result["tolerance"] = .005
+    result["within_tolerance"] = result.eligible & result.mean_f1_macro.ge(maximum - .005)
+    winner = result.loc[result.within_tolerance, "scaler"].iloc[0]
+    result["provisional_choice"] = result.scaler.eq(winner)
+    result["selected"] = result.provisional_choice & (not fast)
+    result["FAST"], result["accepted_full"] = fast, not fast
+    result["rule"] = "unrounded_mean_ge_max_minus_0.005; " + "<".join(config.PHASE4_SCALERS)
+    return result
+
+
+def scaling_parameters():
+    params = {name: parameter_metadata(make_scaler(name).get_params()) for name in config.PHASE4_SCALERS}
+    params.update(imputer=parameter_metadata(make_imputer("mice").get_params()), treatment="Keep",
+                  one_hot={"handle_unknown": "ignore", "dtype": "numpy.float64", "drop": None, "sparse_output": True},
+                  classifier=LogisticRegression(max_iter=2000, random_state=42).get_params(),
+                  normality={"shapiro_max_n": 5000, "alpha_bh": .05, "skew_bias": True,
+                             "outlier_rate_strict_gt": .05, "abs_skew_strict_gt": 1., "iqr_factor": 1.5},
+                  levene={"center": "median", "planned_family": 42}, n_vis=5000)
+    return params
+
+
+def scaling_identity(fast, frame, folds):
+    relevant = {"rule_choice", "normality_diagnostics", "RuleScaler", "make_scaler", "scaling_pipeline", "scaling_levene",
+                "select_scaler", "scaling_parameters", "scaling_identity", "scaling_cache_read", "run_scaling_review",
+                "CorrelationFilter", "NumericImputer", "treatment_pipeline", "numeric_columns", "categorical_columns",
+                "make_imputer", "check_named", "iter_manifest_folds", "make_sample_ids", "outlier_cache_write", "parameter_metadata"}
+    source = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    return parameter_metadata({"step": "4.5", "FAST": fast, "design": "V3.5", "input_design": "V3.2", "SEED": 42,
+        "source": source_contract(config.ROOT), "upstream": config.PHASE4_SCALING_UPSTREAM,
+        "upstream_hashes": config.PHASE4_SCALING_UPSTREAM_HASHES,
+        "dependencies": {n: canonical_text_sha256(config.PROCESSED_DIR / n) for n in
+                         ("full/credit_development.csv", "credit_split.csv", "credit_cv_folds.csv")},
+        "sample": fingerprint({"ids": frame.index.tolist(), "folds": folds.tolist()}),
+        "features": list(frame.drop(columns=config.CREDIT_TARGET)), "parameters": scaling_parameters(),
+        "implementation": fingerprint([ast.dump(n) for n in source.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in relevant]),
+        "environment": {p: importlib.metadata.version(p) for p in ("numpy", "pandas", "scikit-learn", "scipy", "statsmodels", "imbalanced-learn")},
+        "python": platform.python_version(), "threads": {n: os.environ[n] for n in THREAD_ENV}})
+
+
+def scaling_cache_read(base, identity, schema, rows):
+    """Same atomic CSV/metadata convention as 4A.2; section-specific validation."""
+    path = Path(base) / (fingerprint(identity) + ".csv")
+    try:
+        meta = json.loads(path.with_suffix(".meta.json").read_text(encoding="utf-8"))
+        require(type(meta) is dict and meta["identity"] == identity and meta["status"] == "complete" and
+                meta["sha256"] == sha256_file(path), "identity/status/checksum")
+        table = pd.read_csv(path, float_precision="round_trip", keep_default_na=False)
+        # Restore only numeric missing tokens; text reasons stay empty strings.
+        numeric = [c for c in schema if c not in ("row_id", "scaler", "status", "reason", "warnings", "feature", "chosen", "normality_test",
+                   "undefined_reason", "effect_reason", "numeric_columns", "categorical_columns", "dropped_columns", "branch", "fit_ids_hash")]
+        for c in numeric:
+            table[c] = pd.to_numeric(table[c].replace("", np.nan), errors="raise")
+        require(meta["columns"] == table.columns.tolist() == schema and type(meta["rows"]) is int and meta["rows"] == rows == len(table), "schema/rows")
+        details = meta["details"]
+        require(type(details) is dict and type(details["seconds"]) in (int, float) and np.isfinite(details["seconds"]) and details["seconds"] >= 0,
+                "timing")
+        require(type(details["warnings"]) is list and all(type(w) is dict and set(w) == {"category", "message"}
+                and all(type(v) is str for v in w.values()) for w in details["warnings"]), "warning schema")
+        if "row_id" in schema:
+            require(table.row_id.is_unique and np.isfinite(pd.to_numeric(table.row_id)).all(), "IDs")
+            require(np.isfinite(table.drop(columns="row_id").to_numpy(dtype=float)).all(), "numeric payload")
+        if "f1_macro" in schema:
+            require(table.status.eq("valid").all() and table.scaler.eq(identity["scaler"]).all() and table.fold.eq(identity["fold"]).all()
+                    and np.isfinite(table.f1_macro).all() and table.f1_macro.between(0, 1).all(), "CV score")
+            require(table.validation_rows.eq(table.predicted_rows).all() and table.validation_rows.gt(0).all(), "validation preservation")
+            trace = Path(base).parent / "predictions" / (fingerprint(identity) + ".csv")
+            require(sha256_file(trace) == details["prediction_sha256"], "prediction trace")
+        if "choices" in details:
+            require(type(details["choices"]) is list and all(type(r) is dict and r.get("chosen") in config.PHASE4_SCALERS for r in details["choices"]), "Rule choices")
+        return table, details
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        if path.exists() or path.with_suffix(".meta.json").exists():
+            print("Invalid Section 4.5 cache; recomputing:", path.name, flush=True)
+        return None
+
+
+def scaling_progress(base, message):
+    print(message, flush=True)
+    with (Path(base) / "progress.log").open("a", encoding="utf-8") as stream:
+        stream.write(message + "\n")
+
+
+def scaling_choices(estimator, branch, fold, ids):
+    if not isinstance(estimator, RuleScaler) or not hasattr(estimator, "diagnostics_"):
+        return []
+    table = estimator.diagnostics_.assign(branch=branch, fold=fold, fit_ids_hash=fingerprint(list(ids)))
+    # JSON-safe explained NaNs, restored on conversion to DataFrame.
+    return table.astype(object).where(pd.notna(table), None).to_dict("records")
+
+
+def run_scaling_review(fast=None, use_cache=True):
+    """All six scalers, all manifest folds; only violin rendering uses n_vis IDs."""
+    started = time.perf_counter()
+    fast = config.PHASE4_FAST if fast is None else fast
+    require(type(fast) is bool, "FAST must be bool")
+    scaling_upstream()
+    frame, folds = load_development()
+    if fast:
+        ids = make_sample_ids(frame, folds)
+        frame, folds = frame.loc[ids], folds.loc[ids]
+    require(len(frame) == (2000 if fast else 25931) and set(folds) == set(range(1, 6)), "Scaling experiment population/folds")
+    base = config.PROCESSED_DIR / ("fast" if fast else "full") / "phase4/scaling"
+    base.mkdir(parents=True, exist_ok=True)
+    identity = scaling_identity(fast, frame, folds)
+    scaling_progress(base, f"START 4.5 {'SMOKE' if fast else 'FULL'} rows={len(frame)} key={fingerprint(identity)}")
+    sample = pd.DataFrame({"row_id": frame.index, "validation_fold": folds.to_numpy()})
+    outlier_cache_write(base / "population", {**identity, "branch": "sample_ids"}, sample, {"seconds": 0., "warnings": []})
+    # Descriptive refit uses all seven features and the common accepted Keep population.
+    numeric, y = frame[list(config.CREDIT_NUMERIC)], frame[config.CREDIT_TARGET]
+    common_id = {**identity, "branch": "common_post_treatment"}
+    cached = scaling_cache_read(base / "common", common_id, ["row_id", *numeric], len(numeric)) if use_cache else None
+    if cached:
+        common_table, common_detail = cached
+        require(common_table.row_id.tolist() == numeric.index.tolist(), "Common population IDs")
+        common = common_table.set_index("row_id")
+    else:
+        t = time.perf_counter()
+        def common_fit():
+            fitted = make_imputer("mice").fit(numeric)
+            return pd.DataFrame(fitted.transform(numeric), index=numeric.index, columns=numeric.columns)
+        common, caught = _capture_warnings(common_fit)
+        common_detail = {"seconds": time.perf_counter() - t, "warnings": caught}
+        outlier_cache_write(base / "common", common_id, common.reset_index(), common_detail)
+    require(common.index.equals(y.index) and np.isfinite(common.to_numpy()).all(), "Common-space alignment")
+    # A separate generator samples canonical IDs once, shared by every scaler.
+    canonical = np.asarray(sorted(common.index))
+    vis_ids = np.sort(np.random.default_rng(42).choice(canonical, min(5000, len(canonical)), replace=False))
+    vis_id = {**identity, "branch": "violin_ids", "population": fingerprint(common.index.tolist())}
+    outlier_cache_write(base / "population", vis_id, pd.DataFrame({"row_id": vis_ids}), {"seconds": 0., "warnings": []})
+    scaling_progress(base, f"Common Keep population before/after={len(frame)}/{len(common)} class0={int(y.eq(0).sum())} class1={int(y.eq(1).sum())}; n_vis={len(vis_ids)}")
+    baseline, baseline_warnings = _capture_warnings(lambda: scaling_levene(common, y))
+    levene_tables, choices, visuals, attempts = [], [], {}, []
+    for name in config.PHASE4_SCALERS:
+        item = {**identity, "branch": "descriptive", "scaler": name, "common_hash": fingerprint(common.to_dict("split")),
+                "vis_ids_hash": fingerprint(vis_ids.tolist())}
+        cached = scaling_cache_read(base / "descriptive", item, ["row_id", *common], len(common)) if use_cache else None
+        if cached:
+            scaled_table, detail = cached
+            require(scaled_table.row_id.tolist() == common.index.tolist(), "Scaled population IDs")
+            scaled = scaled_table.set_index("row_id")
+        else:
+            t = time.perf_counter()
+            estimator = make_scaler(name)
+            def fit_description():
+                transformed = estimator.fit_transform(common)
+                return pd.DataFrame(np.asarray(transformed), index=common.index, columns=common.columns)
+            scaled, caught = _capture_warnings(fit_description)
+            require(np.isfinite(scaled.to_numpy()).all(), "Nonfinite descriptive scaling")
+            detail = {"seconds": time.perf_counter() - t, "warnings": caught,
+                      "choices": scaling_choices(estimator, "description", 0, common.index)}
+            outlier_cache_write(base / "descriptive", item, scaled.reset_index(), detail)
+        visuals[name] = scaled.loc[vis_ids].copy()
+        choices.extend(detail["choices"])
+        table, caught = _capture_warnings(lambda: scaling_levene(scaled, y))
+        table["scaler"] = name
+        for c in ("statistic", "p_value", "effect_ratio_1_over_0"):
+            table["baseline_" + c] = baseline[c].to_numpy()
+        table["compute_seconds"], table["warnings"] = detail["seconds"], json.dumps(detail["warnings"] + caught, sort_keys=True)
+        levene_tables.append(table)
+        attempts.append({"branch": "descriptive", "scaler": name, "key": fingerprint(item), "cache_hit": bool(cached)})
+        scaling_progress(base, f"{'SMOKE' if fast else 'FULL'} description {name}: rows={len(common)}, seconds={detail['seconds']:.3f}, cache={bool(cached)}")
+    levene = pd.concat(levene_tables, ignore_index=True)
+    valid = levene.p_value.notna()
+    levene["p_bh_42"] = np.nan
+    levene.loc[valid, "p_bh_42"] = multipletests(levene.p_value.fillna(1.), method="fdr_bh")[1][valid]
+    levene["planned_family_size"] = 42
+    require(len(levene) == 42, "Levene planned family")
+    X = frame.drop(columns=config.CREDIT_TARGET)
+    records = []
+    schema = ["scaler", "fold", "status", "reason", "f1_macro", "train_rows", "validation_rows", "predicted_rows",
+              "removed_rows", "numeric_columns", "categorical_columns", "dropped_columns", "compute_seconds", "warning_count", "warnings"]
+    for name in config.PHASE4_SCALERS:
+        for fold, train, validation in iter_manifest_folds(X, folds):
+            require(set(y.loc[train.index]) == set(y.loc[validation.index]) == {0, 1}, "CV class coverage")
+            item = {**identity, "branch": "cv", "scaler": name, "fold": fold,
+                    "train_ids": fingerprint(train.index.tolist()), "validation_ids": fingerprint(validation.index.tolist())}
+            cached = scaling_cache_read(base / "cv", item, schema, 1) if use_cache else None
+            if cached:
+                table, detail = cached
+                record = table.iloc[0].to_dict()
+                require(record["train_rows"] == len(train) and record["validation_rows"] == len(validation), "Cached fold counts")
+            else:
+                t = time.perf_counter()
+                pipeline = scaling_pipeline(name)
+                caught = []
+                try:
+                    def fit_cv():
+                        pipeline.fit(train, y.loc[train.index])
+                        prediction = pipeline.predict(validation)
+                        probability = pipeline.predict_proba(validation)[:, 1]
+                        require(len(prediction) == len(validation) and np.isfinite(prediction).all() and np.isfinite(probability).all(), "Invalid predictions")
+                        return prediction, probability
+                    (prediction, probability), caught = _capture_warnings(fit_cv)
+                    corr, imp = pipeline.named_steps["correlation"], pipeline.named_steps["imputer"]
+                    require(corr.fit_ids_ == imp.fit_ids_ == train.index.tolist(), "Fold-local fitting")
+                    processed = imp.transform(corr.transform(train))
+                    check_named(processed, y.loc[train.index], finite=True)
+                    numeric_estimator = pipeline.named_steps["preprocess"].named_transformers_["numeric"]
+                    if name == "Rule" and numeric_columns(processed):
+                        require(numeric_estimator.fit_ids_ == train.index.tolist(), "Rule fit IDs")
+                    require(pipeline.named_steps["classifier"].n_features_in_ > 0, "Empty classifier input")
+                    score = float(f1_score(y.loc[validation.index], prediction, average="macro", zero_division=0))
+                    require(np.isfinite(score), "Nonfinite F1")
+                except (ValueError, FloatingPointError) as error:
+                    # Environmental OSError/MemoryError/interrupts propagate and stop the run.
+                    record = dict(zip(schema, [name, fold, "invalid", type(error).__name__ + ": " + str(error), np.nan,
+                        len(train), len(validation), 0, 0, "[]", "[]", "[]", time.perf_counter() - t, len(caught), json.dumps(caught)]))
+                    records.append(record)
+                    scaling_progress(base, f"INVALID {name}/{fold}: {record['reason']}; no cache written")
+                    continue
+                record = dict(zip(schema, [name, fold, "valid", "", score, len(train), len(validation), len(prediction), 0,
+                    json.dumps(numeric_columns(processed)), json.dumps(categorical_columns(processed)), json.dumps(corr.dropped_columns_),
+                    time.perf_counter() - t, len(caught), json.dumps(caught, sort_keys=True)]))
+                trace = pd.DataFrame({"row_id": validation.index, "truth": y.loc[validation.index].to_numpy(), "prediction": prediction, "probability": probability})
+                trace_path = base / "predictions" / (fingerprint(item) + ".csv")
+                write_csv(trace_path, trace)
+                detail = {"seconds": record["compute_seconds"], "warnings": caught, "prediction_sha256": sha256_file(trace_path),
+                          "choices": scaling_choices(numeric_estimator, "cv", fold, train.index)}
+                outlier_cache_write(base / "cv", item, pd.DataFrame([record], columns=schema), detail)
+            trace = pd.read_csv(base / "predictions" / (fingerprint(item) + ".csv"), float_precision="round_trip")
+            require(trace.row_id.tolist() == validation.index.tolist() and np.array_equal(trace.truth, y.loc[validation.index]) and
+                    float(f1_score(trace.truth, trace.prediction, average="macro", zero_division=0)) == record["f1_macro"], "Cached F1/ID alignment")
+            records.append(record)
+            choices.extend(detail["choices"])
+            attempts.append({"branch": "cv", "scaler": name, "fold": fold, "key": fingerprint(item), "cache_hit": bool(cached)})
+            for warning in detail["warnings"]:
+                scaling_progress(base, f"{name}/{fold} {warning['category']}: {warning['message']}")
+            scaling_progress(base, f"{'SMOKE' if fast else 'FULL'} CV {name}/{fold}: F1={record['f1_macro']:.12g}, seconds={record['compute_seconds']:.3f}, cache={bool(cached)}")
+    cv = pd.DataFrame(records, columns=schema)
+    selection = select_scaler(cv, fast)
+    choices = pd.DataFrame(choices, columns=["feature", "n", "normality_test", "statistic", "p_value", "skewness",
+        "iqr_outlier_rate", "undefined_reason", "p_bh", "chosen", "branch", "fold", "fit_ids_hash"])
+    tables = {"levene": levene, "cv": cv, "choices": choices, "selection": selection}
+    out = base if fast else config.RESULTS_DIR
+    for name, table in tables.items():
+        path = out / f"tabular_scaling_{name}.csv"
+        payload = table.to_csv(index=False, lineterminator="\n").encode()
+        if not path.exists() or path.read_bytes() != payload:
+            atomic_bytes(path, payload)
+    elapsed = time.perf_counter() - started
+    write_json(base / "run.json", {"status": "complete", "identity": identity, "attempts": attempts,
+        "elapsed_seconds": elapsed, "common_compute_seconds": common_detail["seconds"], "common_warnings": common_detail["warnings"] + baseline_warnings,
+        "population_rows": len(common), "before_class_counts": {str(k): int(v) for k, v in y.value_counts().items()},
+        "after_class_counts": {str(k): int(v) for k, v in y.value_counts().items()}, "n_vis": len(vis_ids),
+        "violin_ids_key": fingerprint(vis_id), "common_key": fingerprint(common_id),
+        "results": {name: sha256_file(out / f"tabular_scaling_{name}.csv") for name in tables},
+        "selected_scaler": selection.loc[selection.selected, "scaler"].tolist(), "accepted_full": not fast})
+    scaling_progress(base, selection.to_string(index=False))
+    scaling_progress(base, f"SCALING_COMPLETE FAST={fast} rows={len(frame)} folds=30 Levene=42 n_vis={len(vis_ids)} seconds={elapsed:.3f}; " +
+                     ("PROVISIONAL ONLY" if fast else "selected=" + selection.loc[selection.selected, "scaler"].iloc[0]))
+    return {**tables, "visuals": visuals, "vis_ids": vis_ids, "baseline": baseline, "identity": identity,
+            "attempts": attempts, "elapsed_seconds": elapsed, "common": common}
+
+
+def validate_saved_scaling(fast=False):
+    """Read-only acceptance arithmetic; no scaler/classifier fitting or CV reruns."""
+    scaling_upstream()
+    base = config.PROCESSED_DIR / ("fast" if fast else "full") / "phase4/scaling"
+    run = json.loads((base / "run.json").read_text(encoding="utf-8"))
+    frame, folds = load_development()
+    if fast:
+        ids = make_sample_ids(frame, folds)
+        frame, folds = frame.loc[ids], folds.loc[ids]
+    require(run["status"] == "complete" and run["identity"] == scaling_identity(fast, frame, folds), "Saved scaling dependencies/code/mode changed")
+    require(run["accepted_full"] == (not fast) and run["population_rows"] == len(frame), "Mode/population")
+    out = base if fast else config.RESULTS_DIR
+    tables = {}
+    for name in ("levene", "cv", "choices", "selection"):
+        path = out / f"tabular_scaling_{name}.csv"
+        require(sha256_file(path) == run["results"][name], "Saved result checksum: " + name)
+        tables[name] = pd.read_csv(path, float_precision="round_trip")
+    expected = select_scaler(tables["cv"], fast)
+    pd.testing.assert_frame_equal(expected, tables["selection"].fillna({"exclusion_reason": ""}), check_exact=True)
+    require(run["selected_scaler"] == expected.loc[expected.selected, "scaler"].tolist(), "Saved selection arithmetic")
+    if not fast:
+        accepted_cv = pd.read_csv(config.RESULTS_DIR / "tabular_outlier_cv.csv", float_precision="round_trip")
+        np.testing.assert_array_equal(tables["cv"].loc[tables["cv"].scaler.eq("Standard")].sort_values("fold").f1_macro,
+            accepted_cv.loc[accepted_cv.treatment.eq("Keep")].sort_values("fold").f1_macro)
+    common_id = {**run["identity"], "branch": "common_post_treatment"}
+    common_cache = scaling_cache_read(base / "common", common_id, ["row_id", *config.CREDIT_NUMERIC], len(frame))
+    require(common_cache is not None, "Missing/invalid common cache")
+    common = common_cache[0].set_index("row_id")
+    require(common.index.equals(frame.index), "Common IDs")
+    y = frame[config.CREDIT_TARGET]
+    classes = {str(k): int(v) for k, v in y.value_counts().items()}
+    require(run["before_class_counts"] == run["after_class_counts"] == classes, "Keep class counts")
+    canonical = np.asarray(sorted(common.index))
+    vis_ids = np.sort(np.random.default_rng(42).choice(canonical, min(5000, len(canonical)), replace=False))
+    vis_identity = {**run["identity"], "branch": "violin_ids", "population": fingerprint(common.index.tolist())}
+    vis_cache = scaling_cache_read(base / "population", vis_identity, ["row_id"], len(vis_ids))
+    require(vis_cache is not None and vis_cache[0].row_id.tolist() == vis_ids.tolist() and run["n_vis"] == len(vis_ids), "Shared violin sample")
+    levene = tables["levene"]
+    require(len(levene) == 42 and not levene.duplicated(["scaler", "feature"]).any() and
+            set(levene.scaler) == set(config.PHASE4_SCALERS) and set(levene.feature) == set(config.CREDIT_NUMERIC), "42 planned Levene tests")
+    # Independent BH: sort p, multiply by m/rank, reverse cumulative minimum.
+    p = levene.p_value.fillna(1.).to_numpy()
+    order = np.argsort(p, kind="stable")
+    adjusted = np.empty(42)
+    adjusted[order] = np.minimum(1., np.minimum.accumulate((p[order] * 42 / np.arange(1, 43))[::-1])[::-1])
+    np.testing.assert_allclose(levene.loc[levene.p_value.notna(), "p_bh_42"], adjusted[levene.p_value.notna()], rtol=1e-14, atol=1e-15)
+    choices = tables["choices"]
+    require(not choices.duplicated(["branch", "fold", "feature"]).any(), "Duplicate Rule choices")
+    if tables["cv"].status.eq("valid").all():
+        require(len(choices) == 42 and set(choices.fold) == set(range(6)), "Rule description + five-fold choices")
+    for row in choices.itertuples():
+        require(row.chosen == rule_choice(row.p_bh, row.skewness, row.iqr_outlier_rate), "Rule decision arithmetic")
+        fitted_ids = frame.index if row.branch == "description" else frame.index[folds.ne(row.fold)]
+        require(row.branch in ("description", "cv") and row.fit_ids_hash == fingerprint(fitted_ids.tolist()) and
+                row.n == len(fitted_ids), "Rule post-treatment fit population")
+        require(row.normality_test == ("shapiro" if row.n <= 5000 else "normaltest"), "Rule normality sample-size branch")
+    attempts = run["attempts"]
+    require(sum(a["branch"] == "descriptive" for a in attempts) == 6 and len(tables["cv"]) == 30, "Required configurations")
+    for attempt in attempts:
+        branch, name = attempt["branch"], attempt["scaler"]
+        path = base / ("descriptive" if branch == "descriptive" else "cv") / (attempt["key"] + ".meta.json")
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        identity = meta["identity"]
+        require(all(identity.get(k) == v for k, v in run["identity"].items()), "Cache dependency linkage")
+        rows = levene.loc[levene.scaler.eq(name)]
+        if branch == "descriptive":
+            cached = scaling_cache_read(base / "descriptive", identity, ["row_id", *config.CREDIT_NUMERIC], len(frame))
+            require(cached is not None, "Descriptive cache invalid")
+            transformed = cached[0].set_index("row_id")
+            require(transformed.index.equals(common.index), "Descriptive row IDs")
+            for row in rows.itertuples():
+                a, b = transformed.loc[y.eq(0), row.feature].to_numpy(), transformed.loc[y.eq(1), row.feature].to_numpy()
+                z0, z1 = np.abs(a - np.median(a)), np.abs(b - np.median(b))
+                mean0, mean1 = z0.mean(), z1.mean()
+                grand = (z0.sum() + z1.sum()) / (len(z0) + len(z1))
+                residual = ((z0 - mean0)**2).sum() + ((z1 - mean1)**2).sum()
+                statistic = (len(z0) + len(z1) - 2) * (len(z0)*(mean0-grand)**2 + len(z1)*(mean1-grand)**2) / residual if residual else np.nan
+                ratio = mean1 / mean0 if mean0 else np.nan
+                np.testing.assert_allclose([row.statistic, row.effect_ratio_1_over_0], [statistic, ratio], rtol=1e-11, atol=1e-12, equal_nan=True)
+                affine = name in ("Standard", "MinMax", "Robust") or (name == "Rule" and choices.loc[
+                    choices.branch.eq("description") & choices.feature.eq(row.feature), "chosen"].iloc[0] != "Quantile-normal")
+                if affine:
+                    np.testing.assert_allclose([row.p_value, row.effect_ratio_1_over_0],
+                        [row.baseline_p_value, row.baseline_effect_ratio_1_over_0], rtol=1e-9, atol=1e-12, equal_nan=True)
+        else:
+            fold = attempt["fold"]
+            cached = scaling_cache_read(base / "cv", identity, tables["cv"].columns.tolist(), 1)
+            require(cached is not None, "CV cache invalid")
+            trace = pd.read_csv(base / "predictions" / (attempt["key"] + ".csv"), float_precision="round_trip")
+            ids = frame.index[folds.eq(fold)]
+            require(trace.row_id.tolist() == ids.tolist() and np.array_equal(trace.truth, y.loc[ids]) and
+                    trace.prediction.isin([0, 1]).all() and np.isfinite(trace.probability).all(), "Validation IDs/labels/predictions")
+            scores = []
+            for label in (0, 1):
+                tp = ((trace.truth == label) & (trace.prediction == label)).sum()
+                fp = ((trace.truth != label) & (trace.prediction == label)).sum()
+                fn = ((trace.truth == label) & (trace.prediction != label)).sum()
+                scores.append(2 * tp / (2 * tp + fp + fn))
+            row = tables["cv"].loc[tables["cv"].scaler.eq(name) & tables["cv"].fold.eq(fold)].iloc[0]
+            require(row.status == "valid" and row.train_rows == len(frame) - len(ids) and
+                    row.predicted_rows == row.validation_rows == len(ids) and row.removed_rows == 0, "Fold counts/Keep")
+            require(abs(float(np.mean(scores)) - row.f1_macro) < 1e-15, "Independent F1 confusion arithmetic")
+    print(f"SAVED_SCALING_VALID FAST={fast} rows={len(frame)} CV=30 Levene=42 n_vis={len(vis_ids)}; no models fitted", flush=True)
+    return tables
+
+
+def scaling_preservation():
+    base = config.PROCESSED_DIR / "fast/phase4/scaling"
+    before = json.loads((base / "preservation_before.json").read_text(encoding="utf-8"))
+    for name, state in before.items():
+        path = config.ROOT / name
+        require(sha256_file(path) == state["sha256"] and path.stat().st_mtime_ns == state["mtime_ns"], "Accepted file changed: " + name)
+    prefix = (base / "accepted_verification.csv").read_bytes()
+    require((config.RESULTS_DIR / "tabular_phase4_verification.csv").read_bytes().startswith(prefix), "Accepted verification prefix changed")
+    return len(before)
+
+
+def verify_scaling_smoke_notebook():
+    """Execute only a smoke copy; retain accepted upstream notebook outputs."""
+    base = config.PROCESSED_DIR / "fast/phase4/scaling"
+    base.mkdir(parents=True, exist_ok=True)
+    path = config.ROOT / "book/02_preprocessing_tabular.ipynb"
+    original = json.loads(path.read_text(encoding="utf-8"))
+    copy = base / "smoke_notebook.ipynb"
+    atomic_bytes(copy, path.read_bytes())
+    env = dict(os.environ, PHASE4_FAST="1", PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+    env.update({name: "1" for name in THREAD_ENV})
+    for name in ("IPYTHONDIR", "JUPYTER_CONFIG_DIR", "JUPYTER_RUNTIME_DIR", "MPLCONFIGDIR"):
+        directory = base / name.lower()
+        directory.mkdir(parents=True, exist_ok=True)
+        env[name] = str(directory)
+    def execute(label, command):
+        result = subprocess.run(command, cwd=config.ROOT, env=env, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
+        atomic_bytes(base / (label + ".log"), (result.stdout + result.stderr).encode())
+        require(result.returncode == 0, label + " failed:\n" + result.stdout + result.stderr)
+    launcher = ("import asyncio,sys; "
+        "asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy()) if sys.platform=='win32' else None; "
+        "from nbconvert.nbconvertapp import main; main()")
+    execute("fresh_kernel_smoke", [sys.executable, "-B", "-X", "utf8", "-c", launcher, "--to", "notebook", "--execute",
+                                  "--inplace", str(copy), "--ExecutePreprocessor.timeout=1800"])
+    executed = json.loads(copy.read_text(encoding="utf-8"))
+    cells = [c for c in executed["cells"] if c["cell_type"] == "code" and "".join(c["source"]).strip()]
+    require([c["execution_count"] for c in cells] == list(range(1, len(cells)+1)), "Fresh smoke kernel cell order")
+    require(not any(o["output_type"] == "error" for c in cells for o in c["outputs"]), "Notebook error")
+    require("".join("".join(o.get("text", [])) for o in cells[0]["outputs"]) == "FAST=True\n", "Smoke notebook mode")
+    images = sum("image/png" in o.get("data", {}) for c in executed["cells"] if c.get("id", "").startswith("phase4a3-") for o in c.get("outputs", []))
+    require(images == 7, "Seven shared-ID violin figures required")
+    for i, cell in enumerate(original["cells"]):
+        if cell.get("id", "").startswith("phase4a3-"):
+            require(cell["source"] == executed["cells"][i]["source"], "Notebook source changed during execution")
+            original["cells"][i] = executed["cells"][i]
+    atomic_bytes(path, (json.dumps(original, ensure_ascii=False, indent=1) + "\n").encode())
+    builder = Path(sys.executable).parent / ("jupyter-book.exe" if os.name == "nt" else "jupyter-book")
+    execute("book_existing", [str(builder), "build", "book", "--all", "--warningiserror", "--keep-going", "--path-output", str(base / "book_existing")])
+    toc = base / "checkpoint_toc.yml"
+    atomic_bytes(toc, b"format: jb-book\nroot: index\nchapters:\n  - file: 01_EDA_tabular\n  - file: 02_preprocessing_tabular\n")
+    execute("book_checkpoint", [str(builder), "build", "book", "--all", "--warningiserror", "--keep-going", "--toc", str(toc), "--path-output", str(base / "book_checkpoint")])
+    execute("git_diff_check", ["git", "diff", "--check"])
+    for flags in (("--scaling",), ("--scaling", "--smoke", "--full"), ("--smoke",)):
+        result = subprocess.run([sys.executable, "-B", "-m", "src.tabular", *flags], cwd=config.ROOT,
+                                env=env, capture_output=True)
+        require(result.returncode == 2, "Explicit-mode CLI guard")
+    scaling_progress(base, f"Fresh smoke kernel PASS: {len(cells)} code cells; seven scaling figures; upstream outputs retained; both --warningiserror builds PASS")
+
+
+def run_scaling_verification():
+    """Smoke-only computational verification; never starts a full experiment."""
+    from unittest import mock
+    base = config.PROCESSED_DIR / "fast/phase4/scaling"
+    base.mkdir(parents=True, exist_ok=True)
+    records = []
+    def check(name, action, evidence):
+        t = time.perf_counter()
+        action()
+        records.append({"check": "4A3_SMOKE_" + name, "status": "PASS", "seconds": time.perf_counter() - t,
+                        "evidence": "PROVISIONAL smoke verification; " + evidence})
+        # Append to exact accepted bytes. Full acceptance is deliberately absent.
+        prefix = (base / "accepted_verification.csv").read_bytes()
+        suffix = pd.DataFrame(records).to_csv(index=False, header=False, lineterminator="\n").encode()
+        atomic_bytes(config.RESULTS_DIR / "tabular_phase4_verification.csv", prefix + suffix)
+        scaling_progress(base, "PASS 4A3_SMOKE_" + name)
+    def rejects(action):
+        try:
+            action()
+        except (ValueError, OSError):
+            return
+        raise AssertionError("Expected rejection")
+    def mathematical():
+        X = pd.DataFrame({"x": [1., 2., 4., 9.], "constant": [3.] * 4})
+        standard = make_scaler("Standard").fit_transform(X)
+        np.testing.assert_allclose(standard[:, 0], (X.x-X.x.mean())/X.x.std(ddof=0))
+        np.testing.assert_allclose(make_scaler("MinMax").fit_transform(X)[:, 0], (X.x-X.x.min())/(X.x.max()-X.x.min()))
+        np.testing.assert_allclose(make_scaler("Robust").fit_transform(X)[:, 0], (X.x-X.x.median())/(X.x.quantile(.75)-X.x.quantile(.25)))
+        require(rule_choice(.05, 9., .9) == "Standard" and rule_choice(.049, 9., .051) == "Robust" and
+                rule_choice(.049, 1.01, .05) == "Quantile-normal" and rule_choice(.049, 1., .05) == "MinMax", "Rule precedence/strict thresholds")
+        constant = RuleScaler().fit(X[["constant"]])
+        require(constant.chosen_["constant"] == "MinMax" and constant.diagnostics_.p_bh.isna().all(), "Undefined normality policy")
+        require((constant.transform(X[["constant"]]).to_numpy() == 0).all(), "Constant transform")
+        for name in ("Quantile-uniform", "Quantile-normal"):
+            scaler = make_scaler(name)
+            require(scaler.n_quantiles == 1000 and scaler.subsample is None and scaler.random_state == 42, "Quantile approved parameters")
+            # 1,000 distinct values avoid the intentional small-fixture quantile warning.
+            grid = np.linspace(0, 1, 1000).reshape(-1, 1)
+            transformed = scaler.fit_transform(grid).ravel()
+            expected = grid.ravel() if name == "Quantile-uniform" else stats.norm.ppf(grid.ravel()[1:-1])
+            np.testing.assert_allclose(transformed if name == "Quantile-uniform" else transformed[1:-1], expected, rtol=1e-10, atol=1e-10)
+        y = pd.Series([0, 0, 1, 1], index=X.index)
+        result = scaling_levene(X[["constant"]], y)
+        require(result.p_value.isna().all() and result.effect_ratio_1_over_0.isna().all() and result.effect_reason.str.len().gt(0).all(), "Undefined Levene/effect")
+        with mock.patch.object(stats, "normaltest", wraps=stats.normaltest) as larger:
+            normality_diagnostics(pd.DataFrame({"x": np.random.default_rng(42).normal(size=5001)}))
+            require(larger.call_count == 1, "n>5000 normality branch")
+        def cv(values):
+            return pd.DataFrame([{"scaler": n, "fold": f, "f1_macro": v, "status": "valid", "reason": ""}
+                                 for n, v in zip(config.PHASE4_SCALERS, values) for f in range(1, 6)])
+        threshold = float(np.float64(.805) - .005)
+        table = cv([threshold, .805, .79, .79, .79, .79])
+        require(select_scaler(table).loc[lambda x: x.selected, "scaler"].tolist() == ["Standard"], "Inclusive tolerance")
+        table.loc[table.scaler.eq("Standard"), "f1_macro"] = np.nextafter(threshold, -np.inf)
+        require(select_scaler(table).loc[lambda x: x.selected, "scaler"].tolist() == ["MinMax"], "Unrounded boundary")
+        require(not select_scaler(table, fast=True).selected.any(), "Smoke acceptance forbidden")
+        rejects(lambda: select_scaler(table.iloc[:-1]))
+        table.loc[table.scaler.eq("Rule") & table.fold.eq(1), ["status", "reason", "f1_macro"]] = ["invalid", "fixture error", np.nan]
+        require(not select_scaler(table).set_index("scaler").loc["Rule", "eligible"], "Invalid candidate not excluded")
+        table.loc[table.scaler.eq("Standard"), "status"] = "invalid"
+        rejects(lambda: select_scaler(table))
+    check("mathematics_rules_edges_selection", mathematical, "Independent affine/quantile formulas; strict Rule cutoffs; normality branch; NaNs; invalid/default failures; unrounded tolerance and provisional selection")
+    def leakage():
+        frame, folds = load_development()
+        ids = make_sample_ids(frame, folds)
+        frame, folds = frame.loc[ids], folds.loc[ids]
+        X, y = frame.drop(columns=config.CREDIT_TARGET), frame[config.CREDIT_TARGET]
+        train, val = X.loc[folds.ne(1)], X.loc[folds.eq(1)]
+        for name in config.PHASE4_SCALERS:
+            pipeline = scaling_pipeline(name).fit(train, y.loc[train.index])
+            before = pipeline.named_steps["classifier"].coef_.copy()
+            changed = val.copy()
+            changed[numeric_columns(val)] = 1e9
+            changed[categorical_columns(val)] = "UNSEEN"
+            require(len(pipeline.predict(changed)) == len(val), "Validation removal")
+            np.testing.assert_array_equal(before, pipeline.named_steps["classifier"].coef_)
+            corr, imp = pipeline.named_steps["correlation"], pipeline.named_steps["imputer"]
+            require(corr.fit_ids_ == imp.fit_ids_ == train.index.tolist(), "Training fit IDs")
+            numeric = imp.transform(corr.transform(train))[numeric_columns(imp.transform(corr.transform(train)))]
+            fitted = pipeline.named_steps["preprocess"].named_transformers_["numeric"]
+            independent = make_scaler(name).fit(numeric)
+            np.testing.assert_allclose(fitted.transform(numeric), independent.transform(numeric), rtol=0, atol=0)
+            if name == "Rule":
+                require(fitted.fit_ids_ == train.index.tolist() and fitted.chosen_ == independent.chosen_, "Rule post-treatment train decisions")
+        for columns in (numeric_columns(train), categorical_columns(train)):
+            for name in config.PHASE4_SCALERS:
+                pipeline = scaling_pipeline(name).fit(train[columns], y.loc[train.index])
+                require(len(pipeline.predict(val[columns])) == len(val), "Dynamic empty branch")
+        rejects(lambda: check_named(train, y.loc[train.index].iloc[::-1]))
+    check("leakage_alignment_empty_branches", leakage, "Extreme/unseen validation perturbation; independent train-only scaler refit; Rule train IDs/choices; empty numeric/categorical branches; X/y alignment")
+    first, second = run_scaling_review(True, use_cache=False), run_scaling_review(True, use_cache=False)
+    def deterministic():
+        for key in ("levene", "cv", "choices", "selection"):
+            cols = [c for c in first[key] if c != "compute_seconds"]
+            pd.testing.assert_frame_equal(first[key][cols], second[key][cols], check_exact=True)
+        np.testing.assert_array_equal(first["vis_ids"], second["vis_ids"])
+        for name in config.PHASE4_SCALERS:
+            pd.testing.assert_frame_equal(first["visuals"][name], second["visuals"][name], check_exact=True)
+        validate_saved_scaling(True)
+    check("uncached_determinism_and_saved_arithmetic", deterministic, "Two independent 2,000-row runs; six descriptions, 30 folds, 42 Levene/BH; shared IDs; independent F1/Levene/BH and affine invariance")
+    third = run_scaling_review(True)
+    check("cache_reuse", lambda: require(sum(a["cache_hit"] for a in third["attempts"]) == 36, "Expected all 36 cache hits"),
+          "All six descriptive and thirty CV entries reused; saved result checksums remain stable")
+    def corruption():
+        cv_attempt = next(a for a in third["attempts"] if a["branch"] == "cv")
+        path = base / "cv" / (cv_attempt["key"] + ".csv")
+        sidecar = path.with_suffix(".meta.json")
+        original = sidecar.read_bytes()
+        good = json.loads(original)
+        identity, schema = good["identity"], good["columns"]
+        for bad in (None, [], {}, {**good, "status": "partial"}, {**good, "rows": True},
+                    {**good, "details": {"seconds": -1, "warnings": []}}, {**good, "columns": []}):
+            atomic_bytes(sidecar, json.dumps(bad).encode())
+            require(scaling_cache_read(base / "cv", identity, schema, 1) is None, "Bad metadata accepted")
+        atomic_bytes(sidecar, original)
+        for key in ("FAST", "upstream", "sample", "parameters", "implementation", "dependencies", "environment", "fold"):
+            require(scaling_cache_read(base / "cv", {**identity, key: "changed"}, schema, 1) is None, "Dependency reused")
+        prediction = base / "predictions" / (cv_attempt["key"] + ".csv")
+        atomic_bytes(prediction, prediction.read_bytes() + b"corruption")
+        require(scaling_cache_read(base / "cv", identity, schema, 1) is None, "Trace corruption accepted")
+        rerun = run_scaling_review(True)
+        require(sum(a["cache_hit"] for a in rerun["attempts"]) == 35, "Expected one corrupted-entry recompute")
+        validate_saved_scaling(True)
+    check("cache_corruption_invalidation_recompute", corruption, "Malformed sidecars and partial status; mode/upstream/IDs/parameters/code/data/environment/fold invalidation; corrupted trace recomputed, 35 other hits")
+    check("fresh_kernel_smoke_book_cli_guards", verify_scaling_smoke_notebook,
+          "Fresh smoke-copy execution only; sixteen sequential code cells, seven scaling figures, upstream outputs retained; two saved-output --warningiserror builds; explicit-mode guards; git diff --check. Full execution/acceptance still pending")
+    check("accepted_preservation", lambda: scaling_progress(base, f"Preserved {scaling_preservation()} accepted files by bytes/mtime"),
+          "Accepted 038d144 artifacts retain bytes/mtime; original twenty verifier rows retain exact byte prefix; no full scaling experiment executed")
+    scaling_progress(base, "SMOKE_VERIFICATION_COMPLETE; full execution and full acceptance remain pending")
+    return pd.DataFrame(records)
+
+
+def run_scaling_full_verification():
+    """Finalize saved 4A.3 science with two cached full kernels; no CV refits."""
+    base = config.PROCESSED_DIR / "full/phase4/scaling"
+    run_path = base / "run.json"
+    require(run_path.is_file(), "Run the explicit full scaling experiment first")
+    if not (base / "user_full_run.json").exists():
+        atomic_bytes(base / "user_full_run.json", run_path.read_bytes())
+    original_run = json.loads((base / "user_full_run.json").read_text(encoding="utf-8"))
+    require(original_run["status"] == "complete" and original_run["accepted_full"], "Original full-run provenance")
+    prefix_path = base / "verification_before_finalization.csv"
+    if not prefix_path.exists():
+        atomic_bytes(prefix_path, (config.RESULTS_DIR / "tabular_phase4_verification.csv").read_bytes())
+    snapshot_path = base / "finalization_before.json"
+    if not snapshot_path.exists():
+        paths = [config.ROOT / name for name in config.PHASE4_SCALING_RESULTS]
+        for folder in ("common", "descriptive", "cv", "predictions"):
+            paths.extend((base / folder).glob("*"))
+        write_json(snapshot_path, {str(p.relative_to(config.ROOT)).replace("\\", "/"):
+                   {"sha256": sha256_file(p), "mtime_ns": p.stat().st_mtime_ns} for p in paths if p.is_file()})
+    prefix = prefix_path.read_bytes()
+    records = []
+    def check(name, action, evidence):
+        start = time.perf_counter()
+        value = action()
+        records.append({"check": "4A3_FULL_" + name, "status": "PASS", "seconds": time.perf_counter() - start,
+                        "evidence": evidence})
+        atomic_bytes(config.RESULTS_DIR / "tabular_phase4_verification.csv", prefix +
+                     pd.DataFrame(records).to_csv(index=False, header=False, lineterminator="\n").encode())
+        print("PASS 4A3_FULL_" + name, flush=True)
+        return value
+    tables = check("saved_science_integrity", lambda: validate_saved_scaling(False),
+        "All six variants, 30 valid CV scores, 42 Levene/BH tests, 42 Rule diagnostic rows, 5,000 shared visualization IDs; raw/prepared/upstream/code/environment/cache/result checksums; no models fitted")
+
+    def selection_arithmetic():
+        # Independent of select_scaler: compute float64 means, sample SDs and
+        # direct eligibility against the unrounded maximum in literal design order.
+        order = ("Standard", "MinMax", "Robust", "Quantile-uniform", "Quantile-normal", "Rule")
+        means = []
+        saved = tables["selection"].set_index("scaler")
+        for name in order:
+            values = tables["cv"].loc[tables["cv"].scaler.eq(name)].sort_values("fold").f1_macro.to_numpy(dtype=np.float64)
+            require(len(values) == 5 and np.isfinite(values).all(), "Five required scores")
+            mean = float(np.sum(values, dtype=np.float64) / np.float64(5))
+            sd = float(np.sqrt(np.sum((values - mean)**2) / np.float64(4)))
+            require(mean == saved.loc[name, "mean_f1_macro"], "Independent unrounded mean")
+            np.testing.assert_allclose(sd, saved.loc[name, "std_f1_macro"], rtol=1e-14, atol=1e-15)
+            means.append(mean)
+        threshold = max(means) - .005
+        eligible = [name for name, score in zip(order, means) if score >= threshold]
+        require(tables["selection"].loc[tables["selection"].within_tolerance, "scaler"].tolist() == eligible, "Independent tolerance set")
+        require(tables["selection"].loc[tables["selection"].selected, "scaler"].tolist() == [eligible[0]], "Independent simplest choice")
+        write_json(base / "selection_arithmetic.json", {"order": list(order), "means": means,
+                   "threshold": threshold, "eligible": eligible, "selected": eligible[0]})
+    check("independent_selection", selection_arithmetic,
+          "Independent float64 five-fold means and ddof=1 SD; maximum-minus-0.005 inclusive comparison; literal simplicity order; no rounded arithmetic; Standard selected")
+
+    def diagnostics_and_manifests():
+        frame, folds = load_development()
+        require(len(frame) == 25931 and config.FAST is False, "Full preparation/experiment population")
+        run = json.loads(run_path.read_text(encoding="utf-8"))
+        identity = run["identity"]
+        require(identity["FAST"] is False and identity["input_design"] == "V3.2" and identity["design"] == "V3.5"
+                and identity["SEED"] == 42 and all(value == "1" for value in identity["threads"].values()), "Mode/provenance/threads")
+        for name in ("Quantile-uniform", "Quantile-normal"):
+            parameters = identity["parameters"][name]
+            require(parameters["n_quantiles"] == 1000 and parameters["subsample"] is None and parameters["random_state"] == 42, "Quantile approved settings")
+        require(len(run["attempts"]) == 36, "Six descriptions and 30 CV cache entries")
+        for attempt in run["attempts"]:
+            if attempt["branch"] != "cv":
+                continue
+            meta = json.loads((base / "cv" / (attempt["key"] + ".meta.json")).read_text(encoding="utf-8"))
+            fold = attempt["fold"]
+            require(meta["identity"]["train_ids"] == fingerprint(frame.index[folds.ne(fold)].tolist()) and
+                    meta["identity"]["validation_ids"] == fingerprint(frame.index[folds.eq(fold)].tolist()), "Manifest train/validation IDs")
+        for name in config.PHASE4_SCALERS:
+            rows = tables["cv"].loc[tables["cv"].scaler.eq(name)]
+            require(rows.validation_rows.sum() == rows.predicted_rows.sum() == 25931 and rows.removed_rows.eq(0).all(), "All validation rows preserved per candidate")
+        for _, rows in tables["choices"].groupby(["branch", "fold"]):
+            require(set(rows.feature) == set(config.CREDIT_NUMERIC) and len(rows) == 7 and rows.normality_test.eq("normaltest").all(), "Full Rule normality family")
+            p = rows.p_value.fillna(1.).to_numpy()
+            sort = np.argsort(p, kind="stable")
+            adjusted = np.empty(7)
+            adjusted[sort] = np.minimum(1., np.minimum.accumulate((p[sort] * 7 / np.arange(1, 8))[::-1])[::-1])
+            np.testing.assert_allclose(rows.p_bh.to_numpy(), adjusted, rtol=1e-13, atol=0, equal_nan=True)
+        levene = tables["levene"]
+        expected_p = stats.f.sf(levene.statistic, 1, levene.class_0_rows + levene.class_1_rows - 2)
+        np.testing.assert_allclose(levene.p_value, expected_p, rtol=1e-12, atol=0, equal_nan=True)
+        require(levene.class_0_rows.eq(20261).all() and levene.class_1_rows.eq(5670).all(), "Full descriptive class counts")
+        require(tables["cv"].warning_count.sum() == 0 and not original_run["common_warnings"] and
+                all(json.loads(w) == [] for w in levene.warnings), "Reported full numerical warnings")
+    check("folds_rule_levene_parameters", diagnostics_and_manifests,
+          "Actual manifest train/validation hashes, all 25,931 validation rows per variant; post-Keep Rule families/BH; Levene F-tail p arithmetic; affine invariance from saved validator; approved Quantile settings; V3.2 provenance and one-thread controls; zero numerical warnings")
+
+    def fresh_kernels():
+        verify_notebook_and_book(base / "full_verification")
+        # Each fresh kernel is required to use every previously validated entry.
+        notebook = json.loads((config.ROOT / "book/02_preprocessing_tabular.ipynb").read_text(encoding="utf-8"))
+        cell = next(c for c in notebook["cells"] if c.get("id") == "phase4a3-031")
+        output = "".join("".join(o.get("text", [])) for o in cell["outputs"])
+        require(output.count("cache=True") == 36 and "cache=False" not in output, "Fresh full kernel repeated a scaling fit")
+        latest = json.loads(run_path.read_text(encoding="utf-8"))
+        require(len(latest["attempts"]) == 36 and all(a["cache_hit"] for a in latest["attempts"]), "Full cache reuse")
+        require(sum("image/png" in o.get("data", {}) for c in notebook["cells"] if c.get("id", "").startswith("phase4a3-")
+                    for o in c.get("outputs", [])) == 7, "Seven full-sample violin figures")
+    check("fresh_kernels_cache_build_diff", fresh_kernels,
+          "Two fresh full kernels; original and checkpoint TOC --warningiserror builds; all 15 accepted/scaling result CSVs byte-identical; every scaling entry reused (36/36), no CV refits; seven shared 5,000-ID violin figures; git diff --check")
+
+    def preservation():
+        require(scaling_preservation() == 548, "Original preservation manifest")
+        before = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        for name, metadata in before.items():
+            path = config.ROOT / name
+            require(sha256_file(path) == metadata["sha256"] and path.stat().st_mtime_ns == metadata["mtime_ns"], "Full result/cache artifact changed: " + name)
+        require((config.RESULTS_DIR / "tabular_phase4_verification.csv").read_bytes().startswith(prefix), "Prior accepted/smoke verifier evidence changed")
+        # All tracked changes must stay within the explicitly approved scope.
+        allowed = {"src/config.py", "src/tabular.py", "book/02_preprocessing_tabular.ipynb", "README.md",
+                   "results/tabular_phase4_verification.csv", *config.PHASE4_SCALING_RESULTS}
+        changed = subprocess.check_output(["git", "diff", "--name-only", "038d144"], cwd=config.ROOT, text=True, stderr=subprocess.PIPE).splitlines()
+        untracked = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], cwd=config.ROOT, text=True, stderr=subprocess.PIPE).splitlines()
+        require(set(changed + untracked) <= allowed, "Changes outside approved checkpoint scope")
+        require(not subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=config.ROOT, text=True, stderr=subprocess.PIPE).strip(), "Unexpected staged files")
+    check("preservation_scope", preservation,
+          "548 accepted files retain bytes/mtimes; 108 user full-result/common/descriptive/CV/prediction files retain bytes/mtimes; all 27 prior accepted/smoke verifier rows remain exact byte prefix; only approved 4A.3 scope changed; nothing staged")
+    write_json(base / "full_verification_summary.json", {"status": "PASS", "records": records,
+        "original_user_elapsed_seconds": original_run["elapsed_seconds"], "selected_scaler": "Standard",
+        "full_computation_repeated": False, "approval": "pending user approval"})
+    print("FULL_SCALING_VERIFICATION_COMPLETE; Checkpoint 4A.3 awaits approval", flush=True)
+    return pd.DataFrame(records)
+
+
+def plot_scaling_violins(result):
+    """Only rendering uses the one shared sample; no statistics/CV are sampled."""
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    for feature in config.CREDIT_NUMERIC:
+        fig, axes = plt.subplots(2, 3, figsize=(13, 7))
+        for ax, name in zip(axes.flat, config.PHASE4_SCALERS):
+            visual = result["visuals"][name]
+            require(visual.index.tolist() == result["vis_ids"].tolist(), "Shared violin IDs")
+            sns.violinplot(y=visual[feature], ax=ax, inner="quart", cut=0, color="#4c78a8")
+            ax.set(title=name, xlabel="", ylabel=feature)
+        fig.suptitle(f"{feature}: common post-Keep sample n={len(result['vis_ids'])}")
+        fig.tight_layout()
+        plt.show()
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1631,8 +2516,21 @@ if __name__ == "__main__":
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--outlier", action="store_true", help="Section 4.4 only")
+    parser.add_argument("--scaling", action="store_true", help="Section 4.5 only; explicit --smoke or --full")
+    parser.add_argument("--smoke", action="store_true", help="Provisional 2,000-row Phase 4 experiment")
     arguments = parser.parse_args()
-    if arguments.outlier and arguments.verify:
+    if arguments.smoke and not arguments.scaling:
+        parser.error("--smoke is supported with --scaling; no full experiment was started")
+    if arguments.scaling and arguments.outlier:
+        parser.error("Choose one checkpoint: --scaling or --outlier")
+    if arguments.scaling:
+        if arguments.smoke == arguments.full:
+            parser.error("--scaling requires exactly one of --smoke or --full")
+        if arguments.verify:
+            run_scaling_verification() if arguments.smoke else validate_saved_scaling(fast=False)
+        else:
+            run_scaling_review(fast=arguments.smoke)
+    elif arguments.outlier and arguments.verify:
         run_outlier_verification(full=arguments.full)
     elif arguments.outlier:
         run_outlier_review(fast=False, use_cache=not arguments.full)
