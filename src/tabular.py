@@ -33,14 +33,69 @@ from src import config
 from src.data import sha256_file
 
 
+class SafetyContractViolation(ValueError):
+    """Leakage, alignment, integrity or infrastructure contract: always fatal."""
+
+
+class CandidateFailure(ValueError):
+    """An eligible estimator-specific fit/predict or nonfinite-score failure."""
+
+
 def require(condition, message):
     if not condition:
-        raise ValueError(message)
+        raise SafetyContractViolation(message)
 
 
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
                                     allow_nan=False).encode()).hexdigest()
+
+
+
+def blas_runtime():
+    """Identify the active NumPy AND SciPy OpenBLAS kernels, not just an env var.
+
+    Runtime API: OpenBLAS USAGE.md (openblas_get_corename/get_config).
+    Paths are intentionally omitted from published notebook output/cache identity.
+    Changing an environment variable after BLAS initialization cannot fake a core.
+    """
+    import ctypes
+    import scipy.linalg
+    if not hasattr(blas_runtime, "_libraries"):
+        np.dot(np.ones((2, 2)), np.ones((2, 2)))
+        scipy.linalg.blas.dgemm(1., np.ones((2, 2)), np.ones((2, 2)))
+        libraries = []
+        for package in (np, scipy):
+            directory = Path(package.__file__).parent.parent / (package.__name__ + ".libs")
+            paths = sorted(p for p in directory.glob("*openblas*") if p.suffix in (".dll", ".so", ".dylib"))
+            require(bool(paths), "Cannot identify pinned " + package.__name__ + " OpenBLAS runtime")
+            for path in paths:
+                library = ctypes.CDLL(str(path))
+                def query(stem, text=False):
+                    function = next((getattr(library, prefix + stem + suffix)
+                                     for prefix in ("", "scipy_") for suffix in ("", "64_", "_")
+                                     if hasattr(library, prefix + stem + suffix)), None)
+                    require(function is not None, "Missing OpenBLAS runtime API: " + stem)
+                    function.restype = ctypes.c_char_p if text else ctypes.c_int
+                    return function().decode("ascii") if text else int(function())
+                libraries.append({"package": package.__name__, "library_sha256": sha256_file(path),
+                                  "core": query("openblas_get_corename", True),
+                                  "configuration": query("openblas_get_config", True),
+                                  "threads": query("openblas_get_num_threads")})
+        blas_runtime._libraries = libraries
+    libraries = blas_runtime._libraries
+    requested = os.environ.get("OPENBLAS_CORETYPE", "")
+    expected = os.environ.get("PHASE4_EXPECTED_CORETYPE", "")
+    require(all(item["threads"] == 1 for item in libraries), "Reference BLAS single-thread contract")
+    if requested:
+        require(all(item["core"].casefold() == requested.casefold() for item in libraries), "Requested OpenBLAS core is not actually active")
+    if expected.casefold() == "default":
+        require(not requested, "Default verification must unset OPENBLAS_CORETYPE")
+    elif expected:
+        require(requested.casefold() == expected.casefold() and
+                all(item["core"].casefold() == expected.casefold() for item in libraries), "Expected OpenBLAS kernel is not active")
+    return {"requested_core": requested or "automatic", "libraries": libraries}
+
 
 
 def parameter_metadata(value):
@@ -74,7 +129,139 @@ def write_json(path, value):
 
 
 def write_csv(path, frame):
-    atomic_bytes(path, frame.to_csv(index=False, lineterminator="\n").encode())
+    path = Path(path)
+    if path.name in config.PHASE4_SCIENTIFIC_RESULTS:
+        if path.parent.resolve() == config.RESULTS_DIR.resolve():
+            # Accepted references are immutable, including their timing bytes.
+            validate_scientific_frame(path.name, frame, exact=True)
+            require(path.is_file(), "Accepted reference missing; restore it from Git")
+            validate_scientific_frame(path.name, pd.read_csv(path, float_precision="round_trip"), exact=True)
+            return
+        if path.parent.resolve() == generated_results_dir().resolve():
+            validate_scientific_frame(path.name, frame, exact=False)
+    payload = frame.to_csv(index=False, lineterminator="\n").encode()
+    if not path.exists() or path.read_bytes() != payload:
+        atomic_bytes(path, payload)
+
+
+def generated_results_dir():
+    return config.PROCESSED_DIR / "full/phase4" / config.PHASE4_GENERATED_RESULTS
+
+
+def validate_scientific_frame(name, frame, exact=False):
+    """Shared writer/identity policy: strict schema; no implicit tolerance."""
+    require(name in config.PHASE4_SCIENTIFIC_RESULTS, "Unknown scientific result: " + name)
+    columns = [c for c in frame if c not in config.PHASE4_TIMING_FIELDS]
+    require(columns == config.PHASE4_SCIENTIFIC_RESULTS[name]["columns"], "Scientific schema changed: " + name)
+    if exact:
+        require(scientific_digest(frame) == config.PHASE4_SCIENTIFIC_RESULTS[name]["sha256"],
+                "Exact scientific verification differs: " + name)
+    return scientific_digest(frame)
+
+
+def scientific_digest(frame):
+    """Exact scientific content; ignore ONLY the explicitly registered timings.
+
+    Normalize CSV missing values, numeric dtypes and embedded JSON key order,
+    without rounding scores, dropping warnings or relaxing cache checksums.
+    """
+    def normalize(value):
+        if isinstance(value, dict):
+            return {k: normalize(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [normalize(v) for v in value]
+        if isinstance(value, (bool, np.bool_)):
+            return bool(value)
+        if value is None or isinstance(value, str) and value == "" or not isinstance(value, (str, dict, list)) and pd.isna(value):
+            return None
+        if isinstance(value, (int, float, np.number)):
+            return float(value)
+        if isinstance(value, str) and value[:1] in ("{", "["):
+            try:
+                return normalize(json.loads(value))
+            except (ValueError, TypeError):
+                pass
+        return value
+    scientific = frame.drop(columns=[c for c in config.PHASE4_TIMING_FIELDS if c in frame])
+    return fingerprint({"columns": scientific.columns.tolist(),
+                        "records": [normalize(row) for row in scientific.to_dict("records")]})
+
+
+def scientific_result_identity(path, exact=False):
+    """Current regenerated identity; exact comparison is always explicit.
+
+    The accepted reference directory is byte/content protected even in reporting
+    mode. A regenerated identity is never substituted with a baseline identity.
+    """
+    path = Path(path)
+    frame = pd.read_csv(path, float_precision="round_trip")
+    return validate_scientific_frame(path.name, frame,
+                                    exact=exact or path.parent.resolve() == config.RESULTS_DIR.resolve())
+
+
+def verify_exact_scientific_results(directory=None, reference=None):
+    """Dedicated zero-tolerance scientific check, excluding registered timings.
+
+    Pass two regenerated directories for same-environment repeat verification.
+    With no reference directory, check the immutable accepted scientific hashes.
+    No cross-hardware acceptance is inferred from unchanged selections.
+    """
+    directory = Path(directory or generated_results_dir())
+    for name in config.PHASE4_SCIENTIFIC_RESULTS:
+        actual = scientific_result_identity(directory / name)
+        expected = (scientific_result_identity(Path(reference) / name) if reference is not None
+                    else config.PHASE4_SCIENTIFIC_RESULTS[name]["sha256"])
+        require(actual == expected, "Exact scientific verification differs: " + name)
+    print("EXACT_SCIENCE_PASS: all 15 scientific tables; no rounding/tolerance", flush=True)
+    return True
+
+
+def numerical_difference_report(directory=None, reference=None, output=None):
+    """One record per changed metric/row, including method, fold and feature.
+
+    This is a report, never a numerical acceptance test. Even one ULP difference
+    requires review until the student approves a justified numerical policy.
+    """
+    directory = Path(directory or generated_results_dir())
+    reference = Path(reference or config.RESULTS_DIR)
+    changes = []
+    for name in config.PHASE4_SCIENTIFIC_RESULTS:
+        actual = pd.read_csv(directory / name, float_precision="round_trip")
+        baseline = pd.read_csv(reference / name, float_precision="round_trip")
+        validate_scientific_frame(name, actual)
+        validate_scientific_frame(name, baseline, exact=reference.resolve() == config.RESULTS_DIR.resolve())
+        require(actual.columns.tolist() == baseline.columns.tolist() and len(actual) == len(baseline),
+                "Scientific table shape changed: " + name)
+        keys = [c for c in ("method", "treatment", "scaler", "detector", "fold", "feature", "branch", "item") if c in actual]
+        for i in range(len(actual)):
+            for column in actual:
+                if column in config.PHASE4_TIMING_FIELDS:
+                    continue
+                a, b = actual.iloc[i][column], baseline.iloc[i][column]
+                # Use the same canonical semantics as exact scientific identity,
+                # including missing values and embedded JSON key order.
+                if scientific_digest(pd.DataFrame({column: [a]})) == scientific_digest(pd.DataFrame({column: [b]})):
+                    continue
+                numeric = (isinstance(a, (int, float, np.number)) and not isinstance(a, (bool, np.bool_))
+                           and isinstance(b, (int, float, np.number)) and np.isfinite(a) and np.isfinite(b))
+                record = {"file": name, "row": i, "metric": column,
+                          **{key: str(actual.iloc[i][key]) for key in keys},
+                          "baseline": str(b), "regenerated": str(a),
+                          "absolute_difference": abs(float(a)-float(b)) if numeric else np.nan,
+                          "relative_difference": abs(float(a)-float(b))/abs(float(b)) if numeric and b != 0 else np.nan,
+                          "classification": "numeric" if numeric else "non_numeric_or_missing",
+                          "acceptance": "REVIEW_REQUIRED"}
+                changes.append(record)
+    report = pd.DataFrame(changes, columns=["file", "row", "metric", "method", "treatment", "scaler", "detector", "fold", "feature", "branch", "item",
+                                           "baseline", "regenerated", "absolute_difference", "relative_difference", "classification", "acceptance"])
+    folder = Path(output) if output is not None else directory.parent / "numerical_review"
+    write_csv(folder / "differences.csv", report)
+    summary = {"policy": config.PHASE4_NUMERICAL_POLICY, "differences": len(report),
+               "numerical_acceptance": "EXACT_MATCH" if not len(report) else "REVIEW_REQUIRED",
+               "tolerance": None, "selections_alone_do_not_authorize_acceptance": True}
+    write_json(folder / "summary.json", summary)
+    return summary
+
 
 
 def canonical_text_sha256(path):
@@ -597,6 +784,8 @@ def run_imputation_review(fast=None, root=None, use_cache=True):
     fast = config.PHASE4_FAST if fast is None else fast
     require(type(fast) is bool, "FAST must be bool")
     root = Path(root or config.ROOT).resolve()
+    runtime = blas_runtime()
+    print("Active OpenBLAS:", json.dumps(runtime, sort_keys=True), flush=True)
     preparation = validate_phase2_inputs(root)
     frame, folds = load_development(root)
     if fast:
@@ -620,7 +809,7 @@ def run_imputation_review(fast=None, root=None, use_cache=True):
                 "mask": sha256_file(base / "mask.csv"), "features": list(X.columns),
                 "dtypes": [str(t) for t in X.dtypes], "SEED": 42, "ddof": 1,
                 "implementation": sha256_file(Path(__file__)), "environment": environment,
-                "threads": {name: os.environ[name] for name in THREAD_ENV},
+                "blas": blas_runtime(), "threads": {name: os.environ[name] for name in THREAD_ENV},
                 "python": platform.python_version(), "step": "4.3_reconstruction"}
     diagnostics, fold_records, attempts = [], [], []
     for method in config.PHASE4_METHODS:
@@ -669,7 +858,7 @@ def run_imputation_review(fast=None, root=None, use_cache=True):
     summary["eligible"] = summary.method.isin(config.PHASE4_CANDIDATES)
     selection = pd.DataFrame([{"selected_imputer": winner, "mean_nrmse": float(summary.set_index("method").loc[winner, "mean_nrmse"]),
                                "FAST": fast, "accepted_full": not fast, "rule": "minimum_unrounded_fold_macro_nrmse_exact_ties_in_approved_order"}])
-    out = base if fast else root / "results"
+    out = base if fast else root / "data/processed/full/phase4" / config.PHASE4_GENERATED_RESULTS
     for name, table in (("folds", fold_table), ("summary", summary), ("diagnostics", diagnostic), ("selection", selection)):
         write_csv(out / f"tabular_imputation_{name}.csv", table)
     elapsed = time.perf_counter() - started
@@ -721,7 +910,7 @@ def verify_notebook_and_book(base):
     # A later approved checkpoint can extend the same retained verifier without
     # requiring its outputs when reproducing earlier checkpoints alone.
     checked_results += [name for name in config.PHASE4_SCALING_RESULTS if (config.ROOT / name).is_file()]
-    hashes = {name: sha256_file(config.ROOT / name) for name in checked_results}
+    hashes = {name: scientific_digest(pd.read_csv(config.ROOT / name, float_precision="round_trip")) for name in checked_results}
     for attempt in (1, 2):
         execute(f"fresh_kernel_{attempt}", [sys.executable, "-B", "-c", launcher, "--to", "notebook", "--execute",
                 "--inplace", "book/02_preprocessing_tabular.ipynb", "--ExecutePreprocessor.timeout=1800"])
@@ -730,7 +919,8 @@ def verify_notebook_and_book(base):
         require([cell["execution_count"] for cell in cells] == list(range(1, len(cells) + 1)), "Notebook cell order")
         require(not any(out["output_type"] == "error" for cell in cells for out in cell["outputs"]), "Notebook error output")
         require("".join("".join(out.get("text", [])) for out in cells[0]["outputs"]) == "FAST=False\n", "Notebook mode")
-        require({name: sha256_file(config.ROOT / name) for name in checked_results} == hashes, "Fresh-kernel CSV differences")
+        require({name: scientific_digest(pd.read_csv(config.ROOT / name, float_precision="round_trip"))
+                 for name in checked_results} == hashes, "Fresh-kernel scientific differences (excluding registered timings only)")
     builder = Path(sys.executable).parent / ("jupyter-book.exe" if os.name == "nt" else "jupyter-book")
     execute("book_existing_toc", [str(builder), "build", "book", "--all", "--warningiserror", "--keep-going",
                                 "--path-output", str(base / "book_existing")])
@@ -1004,17 +1194,8 @@ import ast
 
 
 def imputation_prerequisite(fast=False):
-    """Reuse accepted reconstruction evidence without rewriting its bytes/mtimes."""
-    if fast:
-        return run_imputation_review(fast=True)
-    validate_phase2_inputs()
-    result = {name: pd.read_csv(config.ROOT / f"results/tabular_imputation_{name}.csv",
-                               float_precision="round_trip")
-              for name in ("summary", "folds", "diagnostics", "selection")}
-    compare_accepted_science(result)
-    result.update(elapsed_seconds=0., cache_hits=40)
-    print("Validated accepted 4A.1 reconstruction evidence; no artifacts rewritten.")
-    return result
+    """Validate/reuse or regenerate every prerequisite through its real runner."""
+    return run_imputation_review(fast=fast)
 
 
 def numeric_columns(X):
@@ -1125,25 +1306,54 @@ def treatment_pipeline(treatment, imputer="mice"):
         ("classifier", LogisticRegression(max_iter=2000, random_state=42))])
 
 
+def candidate_predictions(pipeline, train, labels, validation):
+    """Only estimator-local numerical/value failures are eligible exclusions.
+
+    Contracts checked before/after estimator calls are fatal. RuntimeError,
+    OSError, MemoryError and interrupts are infrastructure failures and propagate.
+    """
+    check_named(train, labels)
+    check_named(validation)
+    require(set(train.index).isdisjoint(validation.index) and list(train) == list(validation), "CV split/schema contract")
+    try:
+        pipeline.fit(train, labels)
+        prediction = pipeline.predict(validation)
+        probability = pipeline.predict_proba(validation)[:, 1]
+    except SafetyContractViolation:
+        raise
+    except (ValueError, FloatingPointError) as error:
+        raise CandidateFailure(type(error).__name__ + ": " + str(error)) from error
+    require(len(prediction) == len(probability) == len(validation), "Validation row preservation")
+    if not np.isfinite(prediction).all() or not np.isfinite(probability).all():
+        raise CandidateFailure("nonfinite estimator predictions/probabilities")
+    return prediction, probability
+
+
 def select_treatment(cv, fast=False):
     require(set(cv.treatment) == set(config.PHASE4_TREATMENTS), "Incomplete treatments")
     scores = {}
     for name in config.PHASE4_TREATMENTS:
         rows = cv.loc[cv.treatment.eq(name)]
         require(len(rows) == 5 and set(rows.fold) == set(range(1, 6)), "Incomplete five-fold treatment")
-        require(np.isfinite(rows.f1_macro).all(), "Invalid required F1")
-        scores[name] = float(np.mean(rows.f1_macro.to_numpy(dtype=np.float64)))
-    maximum = max(scores.values())
-    eligible = [name for name in config.PHASE4_TREATMENTS if scores[name] >= maximum - .005]
+        valid = np.isfinite(rows.f1_macro).all() and ("status" not in rows or rows.status.fillna("valid").eq("valid").all())
+        scores[name] = float(np.mean(rows.f1_macro.to_numpy(dtype=np.float64))) if valid else np.nan
+    require(np.isfinite(scores["Keep"]), "Default Keep candidate invalid; stop")
+    maximum = max(value for value in scores.values() if np.isfinite(value))
+    eligible = [name for name in config.PHASE4_TREATMENTS if np.isfinite(scores[name]) and scores[name] >= maximum - .005]
     chosen = eligible[0]
-    return pd.DataFrame([{"treatment": name, "mean_f1_macro": scores[name],
-                          "std_f1_macro": float(cv.loc[cv.treatment.eq(name), "f1_macro"].std(ddof=1)),
+    result = pd.DataFrame([{"treatment": name, "mean_f1_macro": scores[name],
+                          "std_f1_macro": float(cv.loc[cv.treatment.eq(name), "f1_macro"].std(ddof=1)) if np.isfinite(scores[name]) else np.nan,
                           "maximum_mean": maximum, "gap_to_maximum": maximum - scores[name],
                           "tolerance": .005, "within_tolerance": name in eligible,
                           "selected": name == chosen and not fast, "provisional_choice": name == chosen,
                           "accepted_full": not fast, "FAST": fast,
                           "rule": "unrounded_mean_ge_max_minus_0.005; Keep<Capping<Remove"}
                          for name in config.PHASE4_TREATMENTS])
+    if any(not np.isfinite(v) for v in scores.values()):
+        result["eligible"] = result.treatment.map(lambda name: np.isfinite(scores[name]))
+        result["exclusion_reason"] = ["; ".join(cv.loc[cv.treatment.eq(name), "reason"].dropna().astype(str).unique())
+                                      if not np.isfinite(scores[name]) else "" for name in result.treatment]
+    return result
 
 
 def outlier_cache_read(base, identity, schema, rows):
@@ -1242,7 +1452,7 @@ def run_outlier_review(fast=None, use_cache=True):
     started = time.perf_counter()
     fast = config.PHASE4_FAST if fast is None else fast
     require(type(fast) is bool, "FAST must be bool")
-    prerequisite = imputation_prerequisite(False)
+    prerequisite = imputation_prerequisite(fast)
     imputer = prerequisite["selection"].selected_imputer.iloc[0]
     require(imputer == "mice", "Accepted imputer changed")
     frame, folds = load_development()
@@ -1257,14 +1467,15 @@ def run_outlier_review(fast=None, use_cache=True):
         "input_design": "V3.2", "SEED": 42, "source": source_contract(config.ROOT),
         "dependencies": {name: canonical_text_sha256(config.ROOT / name) for name in
                          ("data/processed/full/credit_development.csv", "data/processed/credit_cv_folds.csv",
-                          "data/processed/credit_split.csv", "results/tabular_imputation_selection.csv")},
+                          "data/processed/credit_split.csv")},
+        "selected_imputer_science": scientific_digest(prerequisite["selection"]),
         "sample": fingerprint(sample.to_dict("list")), "features": list(config.CREDIT_NUMERIC + config.CREDIT_CATEGORICAL),
         "imputer": imputer, "implementation": fingerprint([ast.dump(node) for node in
             ast.parse(Path(__file__).read_text(encoding="utf-8")).body if isinstance(node, (ast.FunctionDef, ast.ClassDef))
             and node.name not in ("run_outlier_verification", "verify_notebook_and_book", "run_checkpoint_verification")]),
         "environment": {p: importlib.metadata.version(p) for p in
                         ("numpy", "pandas", "scikit-learn", "scipy", "statsmodels", "imbalanced-learn")},
-        "python": platform.python_version(), "threads": {n: os.environ[n] for n in THREAD_ENV}})
+        "python": platform.python_version(), "blas": blas_runtime(), "threads": {n: os.environ[n] for n in THREAD_ENV}})
     # Descriptive branch: all seven numeric features, no CorrelationFilter or y.
     t = time.perf_counter()
     numeric = frame[list(config.CREDIT_NUMERIC)]
@@ -1372,13 +1583,21 @@ def run_outlier_review(fast=None, use_cache=True):
             else:
                 t = time.perf_counter()
                 def fit_and_score():
-                    pipeline.fit(train, y.loc[train.index])
-                    prediction = pipeline.predict(validation)
-                    require(len(prediction) == len(validation) and np.isfinite(prediction).all(), "Validation row preservation")
-                    probability = pipeline.predict_proba(validation)[:, 1]
-                    require(np.isfinite(probability).all(), "Nonfinite probabilities")
-                    return prediction, probability
-                (prediction, probability), caught = _capture_warnings(fit_and_score)
+                    return candidate_predictions(pipeline, train, y.loc[train.index], validation)
+                try:
+                    (prediction, probability), caught = _capture_warnings(fit_and_score)
+                    if pipeline.named_steps["classifier"].n_features_in_ <= 0:
+                        raise CandidateFailure("Empty classifier input")
+                    score = float(f1_score(y.loc[validation.index], prediction, average="macro", zero_division=0))
+                    if not np.isfinite(score):
+                        raise CandidateFailure("Nonfinite F1")
+                except CandidateFailure as error:
+                    cv_records.append({"treatment": treatment, "fold": fold, "f1_macro": np.nan,
+                        "status": "invalid", "reason": str(error), "compute_seconds": time.perf_counter() - t})
+                    attempts.append({"branch": "treatment_cv", "item": f"{treatment}/{fold}",
+                                     "cache_hit": False, "key": fingerprint(item), "status": "invalid", "reason": str(error)})
+                    print(f"INVALID {treatment}/{fold}: {error}; no cache written", flush=True)
+                    continue
                 corr, imp = pipeline.named_steps["correlation"], pipeline.named_steps["imputer"]
                 require(corr.fit_ids_ == imp.fit_ids_ == train.index.tolist(), "Fold-local fitting")
                 a, b = imp.transform(corr.transform(train)), imp.transform(corr.transform(validation))
@@ -1392,8 +1611,7 @@ def run_outlier_review(fast=None, use_cache=True):
                     require(cap.fit_ids_ == train.index.tolist(), "Capping train IDs")
                     cap_train = int((cap.transform(a)[numeric_columns(a)] != a[numeric_columns(a)]).sum().sum())
                     cap_val = int((cap.transform(b)[numeric_columns(b)] != b[numeric_columns(b)]).sum().sum())
-                require(pipeline.named_steps["classifier"].n_features_in_ >= 1, "Empty classifier matrix")
-                record = dict(zip(schema, [treatment, fold, float(f1_score(y.loc[validation.index], prediction, average="macro", zero_division=0)),
+                record = dict(zip(schema, [treatment, fold, score,
                     len(train), len(validation), len(prediction), len(a) - len(remaining), int(labels.eq(0).sum()), int(labels.eq(1).sum()),
                     cap_train, cap_val, json.dumps(numeric_columns(a)), json.dumps(categorical_columns(a)),
                     json.dumps(corr.dropped_columns_), time.perf_counter() - t, len(caught), json.dumps(caught)]))
@@ -1417,12 +1635,9 @@ def run_outlier_review(fast=None, use_cache=True):
     tables = {"rates": pd.DataFrame(rates), "jaccard": jaccard.rename_axis("detector").reset_index(),
               "jaccard_bounds": bounds.rename_axis("detector").reset_index(), "ks": ks, "cv": cv,
               "diagnostics": pd.DataFrame(diagnostics), "selection": selection}
-    out = base if fast else config.RESULTS_DIR
+    out = base if fast else generated_results_dir()
     for name, table in tables.items():
-        path = out / f"tabular_outlier_{name}.csv"
-        payload = table.to_csv(index=False, lineterminator="\n").encode()
-        if not path.exists() or path.read_bytes() != payload:
-            atomic_bytes(path, payload)
+        write_csv(out / f"tabular_outlier_{name}.csv", table)
     elapsed = time.perf_counter() - started
     write_json(base / "run.json", {"identity": identity, "attempts": attempts, "elapsed_seconds": elapsed,
                "accepted_full": not fast, "selected_treatment": selection.loc[selection.selected, "treatment"].tolist()})
@@ -1632,53 +1847,22 @@ from sklearn.preprocessing import MinMaxScaler, RobustScaler, QuantileTransforme
 from scipy import stats
 
 
-def scaling_upstream():
-    """Read/validate accepted evidence; never rerun or rewrite accepted science."""
-    for name, expected in config.PHASE4_SCALING_UPSTREAM_HASHES.items():
-        require(canonical_text_sha256(config.ROOT / name) == expected, "Accepted upstream artifact changed: " + name)
-    imputation_prerequisite(False)
-    selected = pd.read_csv(config.RESULTS_DIR / "tabular_outlier_selection.csv")
-    require(selected.loc[selected.selected, "treatment"].tolist() == ["Keep"] and selected.accepted_full.all(),
-            "Accepted treatment changed")
+def scaling_upstream(fast=False, regenerate=True):
+    """Execute upstream runners in the same mode; full science excludes timings."""
+    result = outlier_prerequisite(fast) if regenerate else None
+    if not fast:
+        for name in config.PHASE4_SCIENTIFIC_RESULTS:
+            if name.startswith(("tabular_imputation_", "tabular_outlier_")):
+                scientific_result_identity(generated_results_dir() / name)
+        selected = result["selection"] if result is not None else pd.read_csv(generated_results_dir() / "tabular_outlier_selection.csv")
+        require(selected.loc[selected.selected, "treatment"].tolist() == ["Keep"] and selected.accepted_full.all(),
+                "Accepted treatment changed")
     require(config.PHASE4_SCALING_UPSTREAM == {"imputer": "mice", "treatment": "Keep"}, "Upstream scope changed")
 
 
 def outlier_prerequisite(fast=False):
-    """Notebook reuse of 4A.2 evidence without new full detector/CV executions."""
-    if fast:
-        return run_outlier_review(fast=True)
-    scaling_upstream()
-    base = config.PROCESSED_DIR / "full/phase4/outlier"
-    run = json.loads((base / "run.json").read_text(encoding="utf-8"))
-    require(run["accepted_full"] and run["selected_treatment"] == ["Keep"], "Accepted outlier run")
-    tables = {name: pd.read_csv(config.RESULTS_DIR / f"tabular_outlier_{name}.csv", float_precision="round_trip")
-              for name in ("rates", "jaccard", "jaccard_bounds", "ks", "cv", "diagnostics", "selection")}
-    common = None
-    for sidecar in (base / "common").glob("*.meta.json"):
-        meta = json.loads(sidecar.read_text(encoding="utf-8"))
-        identity = meta.get("identity", {})
-        if all(identity.get(k) == v for k, v in run["identity"].items()):
-            common = outlier_cache_read(base / "common", identity, ["row_id", *config.CREDIT_NUMERIC], 25931)
-            if common:
-                break
-    require(common is not None, "Accepted common-space cache unavailable; no upstream recomputation authorized")
-    C = common[0].set_index("row_id")
-    flags = pd.DataFrame(index=C.index)
-    distance, eps = None, None
-    for attempt in run["attempts"]:
-        if attempt["branch"] != "description":
-            continue
-        sidecar = base / "descriptive" / (attempt["key"] + ".meta.json")
-        identity = json.loads(sidecar.read_text(encoding="utf-8"))["identity"]
-        cached = outlier_cache_read(base / "descriptive", identity, ["row_id", "outlier", "kdistance"], len(C))
-        require(cached is not None and cached[0].row_id.tolist() == C.index.tolist(), "Accepted detector cache invalid")
-        flags[attempt["item"]] = cached[0].outlier.to_numpy(dtype=bool)
-        if attempt["item"] == "DBSCAN":
-            distance, eps = cached[0].kdistance.to_numpy(), cached[1]["eps"]
-    require(list(flags) == list(config.PHASE4_OUTLIER_METHODS), "Incomplete accepted detectors")
-    print("Validated accepted 4A.2 evidence; no artifacts rewritten or experiments rerun.")
-    return {**tables, "C": C, "flags": flags, "kdistance": distance, "eps": eps,
-            "elapsed_seconds": 0., "attempts": run["attempts"]}
+    """Real dependency-aware detector/treatment execution, including cache misses."""
+    return run_outlier_review(fast=fast)
 
 
 def rule_choice(p_bh, skewness, outlier_rate):
@@ -1836,18 +2020,21 @@ def scaling_identity(fast, frame, folds):
     relevant = {"rule_choice", "normality_diagnostics", "RuleScaler", "make_scaler", "scaling_pipeline", "scaling_levene",
                 "select_scaler", "scaling_parameters", "scaling_identity", "scaling_cache_read", "run_scaling_review",
                 "CorrelationFilter", "NumericImputer", "treatment_pipeline", "numeric_columns", "categorical_columns",
-                "make_imputer", "check_named", "iter_manifest_folds", "make_sample_ids", "outlier_cache_write", "parameter_metadata"}
+                "make_imputer", "check_named", "iter_manifest_folds", "make_sample_ids", "outlier_cache_write", "parameter_metadata",
+                "candidate_predictions", "require", "SafetyContractViolation", "CandidateFailure",
+                "blas_runtime", "generated_results_dir", "scientific_result_identity", "validate_scientific_frame"}
     source = ast.parse(Path(__file__).read_text(encoding="utf-8"))
     return parameter_metadata({"step": "4.5", "FAST": fast, "design": "V3.5", "input_design": "V3.2", "SEED": 42,
         "source": source_contract(config.ROOT), "upstream": config.PHASE4_SCALING_UPSTREAM,
-        "upstream_hashes": config.PHASE4_SCALING_UPSTREAM_HASHES,
+        "upstream_science": ({name: scientific_result_identity(generated_results_dir() / name)
+                             for name in config.PHASE4_SCIENTIFIC_RESULTS if name.startswith(("tabular_imputation_", "tabular_outlier_"))} if not fast else {"FAST": True}),
         "dependencies": {n: canonical_text_sha256(config.PROCESSED_DIR / n) for n in
                          ("full/credit_development.csv", "credit_split.csv", "credit_cv_folds.csv")},
         "sample": fingerprint({"ids": frame.index.tolist(), "folds": folds.tolist()}),
         "features": list(frame.drop(columns=config.CREDIT_TARGET)), "parameters": scaling_parameters(),
         "implementation": fingerprint([ast.dump(n) for n in source.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in relevant]),
         "environment": {p: importlib.metadata.version(p) for p in ("numpy", "pandas", "scikit-learn", "scipy", "statsmodels", "imbalanced-learn")},
-        "python": platform.python_version(), "threads": {n: os.environ[n] for n in THREAD_ENV}})
+        "python": platform.python_version(), "blas": blas_runtime(), "threads": {n: os.environ[n] for n in THREAD_ENV}})
 
 
 def scaling_cache_read(base, identity, schema, rows):
@@ -1906,7 +2093,7 @@ def run_scaling_review(fast=None, use_cache=True):
     started = time.perf_counter()
     fast = config.PHASE4_FAST if fast is None else fast
     require(type(fast) is bool, "FAST must be bool")
-    scaling_upstream()
+    scaling_upstream(fast)
     frame, folds = load_development()
     if fast:
         ids = make_sample_ids(frame, folds)
@@ -1998,11 +2185,7 @@ def run_scaling_review(fast=None, use_cache=True):
                 caught = []
                 try:
                     def fit_cv():
-                        pipeline.fit(train, y.loc[train.index])
-                        prediction = pipeline.predict(validation)
-                        probability = pipeline.predict_proba(validation)[:, 1]
-                        require(len(prediction) == len(validation) and np.isfinite(prediction).all() and np.isfinite(probability).all(), "Invalid predictions")
-                        return prediction, probability
+                        return candidate_predictions(pipeline, train, y.loc[train.index], validation)
                     (prediction, probability), caught = _capture_warnings(fit_cv)
                     corr, imp = pipeline.named_steps["correlation"], pipeline.named_steps["imputer"]
                     require(corr.fit_ids_ == imp.fit_ids_ == train.index.tolist(), "Fold-local fitting")
@@ -2011,14 +2194,18 @@ def run_scaling_review(fast=None, use_cache=True):
                     numeric_estimator = pipeline.named_steps["preprocess"].named_transformers_["numeric"]
                     if name == "Rule" and numeric_columns(processed):
                         require(numeric_estimator.fit_ids_ == train.index.tolist(), "Rule fit IDs")
-                    require(pipeline.named_steps["classifier"].n_features_in_ > 0, "Empty classifier input")
+                    if pipeline.named_steps["classifier"].n_features_in_ <= 0:
+                        raise CandidateFailure("Empty classifier input")
                     score = float(f1_score(y.loc[validation.index], prediction, average="macro", zero_division=0))
-                    require(np.isfinite(score), "Nonfinite F1")
-                except (ValueError, FloatingPointError) as error:
+                    if not np.isfinite(score):
+                        raise CandidateFailure("Nonfinite F1")
+                except CandidateFailure as error:
                     # Environmental OSError/MemoryError/interrupts propagate and stop the run.
                     record = dict(zip(schema, [name, fold, "invalid", type(error).__name__ + ": " + str(error), np.nan,
                         len(train), len(validation), 0, 0, "[]", "[]", "[]", time.perf_counter() - t, len(caught), json.dumps(caught)]))
                     records.append(record)
+                    attempts.append({"branch": "cv", "scaler": name, "fold": fold, "key": fingerprint(item),
+                                     "cache_hit": False, "status": "invalid", "reason": record["reason"]})
                     scaling_progress(base, f"INVALID {name}/{fold}: {record['reason']}; no cache written")
                     continue
                 record = dict(zip(schema, [name, fold, "valid", "", score, len(train), len(validation), len(prediction), 0,
@@ -2044,12 +2231,9 @@ def run_scaling_review(fast=None, use_cache=True):
     choices = pd.DataFrame(choices, columns=["feature", "n", "normality_test", "statistic", "p_value", "skewness",
         "iqr_outlier_rate", "undefined_reason", "p_bh", "chosen", "branch", "fold", "fit_ids_hash"])
     tables = {"levene": levene, "cv": cv, "choices": choices, "selection": selection}
-    out = base if fast else config.RESULTS_DIR
+    out = base if fast else generated_results_dir()
     for name, table in tables.items():
-        path = out / f"tabular_scaling_{name}.csv"
-        payload = table.to_csv(index=False, lineterminator="\n").encode()
-        if not path.exists() or path.read_bytes() != payload:
-            atomic_bytes(path, payload)
+        write_csv(out / f"tabular_scaling_{name}.csv", table)
     elapsed = time.perf_counter() - started
     write_json(base / "run.json", {"status": "complete", "identity": identity, "attempts": attempts,
         "elapsed_seconds": elapsed, "common_compute_seconds": common_detail["seconds"], "common_warnings": common_detail["warnings"] + baseline_warnings,
@@ -2061,13 +2245,16 @@ def run_scaling_review(fast=None, use_cache=True):
     scaling_progress(base, selection.to_string(index=False))
     scaling_progress(base, f"SCALING_COMPLETE FAST={fast} rows={len(frame)} folds=30 Levene=42 n_vis={len(vis_ids)} seconds={elapsed:.3f}; " +
                      ("PROVISIONAL ONLY" if fast else "selected=" + selection.loc[selection.selected, "scaler"].iloc[0]))
+    if not fast:
+        report = numerical_difference_report()
+        print("NUMERICAL_REPORT:", json.dumps(report, sort_keys=True), flush=True)
     return {**tables, "visuals": visuals, "vis_ids": vis_ids, "baseline": baseline, "identity": identity,
             "attempts": attempts, "elapsed_seconds": elapsed, "common": common}
 
 
 def validate_saved_scaling(fast=False):
     """Read-only acceptance arithmetic; no scaler/classifier fitting or CV reruns."""
-    scaling_upstream()
+    scaling_upstream(fast, regenerate=False)
     base = config.PROCESSED_DIR / ("fast" if fast else "full") / "phase4/scaling"
     run = json.loads((base / "run.json").read_text(encoding="utf-8"))
     frame, folds = load_development()
@@ -2076,7 +2263,7 @@ def validate_saved_scaling(fast=False):
         frame, folds = frame.loc[ids], folds.loc[ids]
     require(run["status"] == "complete" and run["identity"] == scaling_identity(fast, frame, folds), "Saved scaling dependencies/code/mode changed")
     require(run["accepted_full"] == (not fast) and run["population_rows"] == len(frame), "Mode/population")
-    out = base if fast else config.RESULTS_DIR
+    out = base if fast else generated_results_dir()
     tables = {}
     for name in ("levene", "cv", "choices", "selection"):
         path = out / f"tabular_scaling_{name}.csv"
@@ -2086,7 +2273,7 @@ def validate_saved_scaling(fast=False):
     pd.testing.assert_frame_equal(expected, tables["selection"].fillna({"exclusion_reason": ""}), check_exact=True)
     require(run["selected_scaler"] == expected.loc[expected.selected, "scaler"].tolist(), "Saved selection arithmetic")
     if not fast:
-        accepted_cv = pd.read_csv(config.RESULTS_DIR / "tabular_outlier_cv.csv", float_precision="round_trip")
+        accepted_cv = pd.read_csv(generated_results_dir() / "tabular_outlier_cv.csv", float_precision="round_trip")
         np.testing.assert_array_equal(tables["cv"].loc[tables["cv"].scaler.eq("Standard")].sort_values("fold").f1_macro,
             accepted_cv.loc[accepted_cv.treatment.eq("Keep")].sort_values("fold").f1_macro)
     common_id = {**run["identity"], "branch": "common_post_treatment"}
@@ -2490,6 +2677,457 @@ def run_scaling_full_verification():
         "original_user_elapsed_seconds": original_run["elapsed_seconds"], "selected_scaler": "Standard",
         "full_computation_repeated": False, "approval": "pending user approval"})
     print("FULL_SCALING_VERIFICATION_COMPLETE; Checkpoint 4A.3 awaits approval", flush=True)
+    return pd.DataFrame(records)
+
+
+def prepare_review_clone(clone_name="clean_clone"):
+    """Local isolated clone + approved prepared inputs, never any full Phase 4 cache.
+
+    No experiment is started. Overlay only the five authorized uncommitted fix
+    files so a pre-commit review tests the actual fixes, not baseline source.
+    """
+    import shutil
+    base = config.PROCESSED_DIR / "fast/phase4/review_fixes"
+    base.mkdir(parents=True, exist_ok=True)
+    require(Path(clone_name).name == clone_name, "Clone name must be a single directory name")
+    clone = (base / clone_name).resolve()
+    require(clone.is_relative_to(config.ROOT.resolve()), "Review clone must stay inside workspace")
+    require(not (clone / "data/processed/full/phase4").exists(),
+            "Review clone already has full Phase 4 data; preserve it and inspect its completed evidence")
+    if not (clone / ".git").exists():
+        require(not clone.exists(), "Clone destination must be new")
+        process = subprocess.run(["git", "clone", "--no-hardlinks", str(config.ROOT), str(clone)],
+                                 capture_output=True, text=True)
+        require(process.returncode == 0, "Local clone failed: " + process.stderr)
+        process = subprocess.run(["git", "checkout", "--detach", "2f456a3"], cwd=clone,
+                                 capture_output=True, text=True)
+        require(process.returncode == 0, "Baseline checkout failed: " + process.stderr)
+    fixes = ("src/config.py", "src/tabular.py", "book/02_preprocessing_tabular.ipynb", "README.md",
+             "results/tabular_phase4_verification.csv")
+    for name in fixes:
+        shutil.copy2(config.ROOT / name, clone / name)
+    # Copy bytes, never hardlink data that corruption fixtures will edit.
+    sources = [p for p in config.RAW_DIR.rglob("*") if p.is_file()]
+    sources += [p for p in config.PROCESSED_DIR.glob("*") if p.is_file()]
+    sources += [p for p in (config.PROCESSED_DIR / "full").glob("*") if p.is_file()]
+    for source in sources:
+        target = clone / source.relative_to(config.ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists() or sha256_file(target) != sha256_file(source):
+            shutil.copy2(source, target)
+    require(not (clone / "data/processed/full/phase4").exists(), "Full Phase 4 must be absent")
+    write_json(clone / "review_clone_setup.json", {"baseline": "2f456a3", "full_phase4_present_at_setup": False,
+               "copied_prepared_inputs_only": True, "overlay": {n: sha256_file(clone / n) for n in fixes},
+               "runtime_python": sys.executable, "blas": blas_runtime(),
+               "baseline_csv_sha256": {n: sha256_file(clone / "results" / n) for n in config.PHASE4_SCIENTIFIC_RESULTS},
+               "notebook_sources": fingerprint([c["source"] for c in json.loads((clone / "book/02_preprocessing_tabular.ipynb").read_text(encoding="utf-8"))["cells"]])})
+    print("REVIEW_CLONE_READY", str(clone), "full Phase 4 absent; no experiment launched", flush=True)
+    return clone
+
+
+def verify_regenerated_evidence(fast=False):
+    """Reconstruct ALL 15 scientific tables from strict regenerated caches.
+
+    Never substitutes results/ baseline copies for regenerated evidence and never
+    fits a model. Metadata, predictions, masks, folds, statistics and selections
+    are checked before an execution verdict can be emitted.
+    """
+    base = config.PROCESSED_DIR / ("fast" if fast else "full") / "phase4"
+    result_dir = base if fast else generated_results_dir()
+    runs = {part: json.loads((base / part / "run.json").read_text(encoding="utf-8"))
+            for part in ("", "outlier", "scaling")}
+    runtime = blas_runtime()
+    development, folds = load_development()
+    if fast:
+        ids = make_sample_ids(development, folds)
+        development, folds = development.loc[ids], folds.loc[ids]
+    require(len(development) == (2000 if fast else 25931), "Regenerated population")
+    for part, run in runs.items():
+        identity = run["identity"]
+        require(identity["FAST"] is fast and identity["blas"] == runtime, "Cache mode/actual BLAS mismatch")
+        require(identity["source"] == source_contract(config.ROOT), "Cache source identity changed")
+        for dep, digest in identity["dependencies"].items():
+            path = config.ROOT / dep if dep.startswith("data/") else config.PROCESSED_DIR / dep
+            require(canonical_text_sha256(path) == digest, "Cache dependency changed: " + dep)
+        require(identity["python"] == platform.python_version() and
+                all(importlib.metadata.version(k) == v for k, v in identity["environment"].items()), "Cache environment changed")
+    require(runs[""]["identity"]["implementation"] == sha256_file(Path(__file__)), "Reconstruction code changed")
+    source = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    out_code = fingerprint([ast.dump(n) for n in source.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))
+                           and n.name not in ("run_outlier_verification", "verify_notebook_and_book", "run_checkpoint_verification")])
+    require(runs["outlier"]["identity"]["implementation"] == out_code, "Outlier code changed")
+    require(runs["scaling"]["identity"] == scaling_identity(fast, development, folds), "Scaling code/dependencies changed")
+    tables = {}
+    def save(name, table, section=""):
+        path = (base / section if fast else result_dir) / name
+        stored = pd.read_csv(path, float_precision="round_trip")
+        require(scientific_digest(stored) == scientific_digest(table), "Regenerated cache/result mismatch: " + name)
+        tables[name] = stored
+    def cached(part, folder, attempt, reconstruction=False):
+        directory = base / part / folder
+        meta = json.loads((directory / (attempt["key"] + ".meta.json")).read_text(encoding="utf-8"))
+        require(all(meta["identity"].get(k) == v for k, v in runs[part]["identity"].items()), "Cache/run linkage")
+        value = (cache_read(directory, meta["identity"]) if reconstruction else
+                 outlier_cache_read(directory, meta["identity"], meta["columns"], meta["rows"]))
+        require(value is not None, "Invalid regenerated evidence cache")
+        return value, meta
+    mask = make_missingness_mask(development[list(config.CREDIT_NUMERIC)])
+    require(sha256_file(base / "mask.csv") == runs[""]["identity"]["mask"], "Mask integrity")
+    pd.testing.assert_frame_equal(mask, pd.read_csv(base / "mask.csv", float_precision="round_trip"), check_exact=True)
+    sample = pd.read_csv(base / "sample_ids.csv")
+    require(sha256_file(base / "sample_ids.csv") == runs[""]["identity"]["sample"] and
+            sample.row_id.tolist() == development.index.tolist() and np.array_equal(sample.validation_fold, folds), "Manifest/sample integrity")
+    diag, records = [], []
+    attempts = runs[""]["attempts"]
+    require([(a["method"], a["fold"]) for a in attempts] == [(m, f) for m in config.PHASE4_METHODS for f in range(1, 6)], "All reconstruction configurations")
+    masked = apply_mask(development[list(config.CREDIT_NUMERIC)], mask)
+    for a in attempts:
+        (scores, meta), _ = cached("", "reconstruction", a, True)
+        train, val = masked.loc[folds.ne(a["fold"])], masked.loc[folds.eq(a["fold"])]
+        for row in scores.itertuples():
+            require(row.train_sd == float(train[row.feature].std(ddof=1)), "Training normalization SD")
+            require(row.n_scored == len(mask.loc[mask.feature.eq(row.feature) & mask.row_id.isin(val.index)]), "Reconstruction scoring cells")
+            if row.train_sd > 0:
+                require(row.nrmse == row.rmse / row.train_sd, "NRMSE arithmetic")
+        require(meta["score"] == float(scores.nrmse.mean()), "Fold macro arithmetic")
+        diag.append(scores.assign(method=a["method"], fold=a["fold"]))
+        records.append({"method": a["method"], "fold": a["fold"], "nrmse": meta["score"], "train_rows": len(train), "validation_rows": len(val),
+                        "compute_seconds": meta["compute_seconds"], "warning_count": len(meta["warnings"]),
+                        "iterations": json.dumps(meta["iterations"], sort_keys=True),
+                        "convergence_warnings": sum(w["category"] == "ConvergenceWarning" for w in meta["warnings"])})
+    diag, cv = pd.concat(diag, ignore_index=True), pd.DataFrame(records)
+    summary = cv.groupby("method", sort=False).agg(mean_nrmse=("nrmse", "mean"), std_nrmse=("nrmse", "std"), n_folds=("fold", "count"),
+             compute_seconds=("compute_seconds", "sum"), warnings=("warning_count", "sum"), convergence_warnings=("convergence_warnings", "sum")).reset_index()
+    for feature in config.CREDIT_NUMERIC:
+        values = diag.loc[diag.feature.eq(feature)].groupby("method").rmse.agg(["mean", "std"])
+        summary[f"rmse_{feature}_mean"], summary[f"rmse_{feature}_std"] = summary.method.map(values["mean"]), summary.method.map(values["std"])
+    summary["eligible"] = summary.method.isin(config.PHASE4_CANDIDATES)
+    independent_imputer = min(config.PHASE4_CANDIDATES, key=lambda m: float(np.mean(cv.loc[cv.method.eq(m), "nrmse"].to_numpy(dtype=np.float64))))
+    require(independent_imputer == runs[""]["selected_imputer"] and (fast or independent_imputer == "mice"), "Independently recomputed imputer choice changed")
+    selection = pd.DataFrame([{"selected_imputer": independent_imputer, "mean_nrmse": float(summary.set_index("method").loc[independent_imputer, "mean_nrmse"]),
+                 "FAST": fast, "accepted_full": not fast, "rule": "minimum_unrounded_fold_macro_nrmse_exact_ties_in_approved_order"}])
+    for key, table in (("folds", cv), ("diagnostics", diag), ("summary", summary), ("selection", selection)):
+        save("tabular_imputation_" + key + ".csv", table)
+    out = base / "outlier"
+    common_id = {**runs["outlier"]["identity"], "branch": "common_space", "parameters": parameter_metadata(make_imputer("mice").get_params()), "scaler": StandardScaler().get_params()}
+    common_meta = json.loads((out / "common" / (fingerprint(common_id) + ".meta.json")).read_text(encoding="utf-8"))
+    common = outlier_cache_read(out / "common", common_id, ["row_id", *config.CREDIT_NUMERIC], len(development))
+    require(common is not None, "Outlier common cache")
+    C, common_detail = common[0].set_index("row_id"), common[1]
+    require(C.index.equals(development.index), "Outlier common alignment")
+    flags, rates, treatment_records = pd.DataFrame(index=C.index), [], []
+    diagnostics = [{"branch": "description", "item": "common_space", "seconds": common_detail["seconds"], "warnings": json.dumps(common_detail["warnings"]),
+                    "details": json.dumps({"rows": len(C), "dimensions": C.shape[1], "duplicate_rows_beyond_first": int(C.duplicated().sum()),
+                                           "rows_in_duplicate_groups": int(C.duplicated(keep=False).sum()), "unique_points": len(C.drop_duplicates())})}]
+    require(len(runs["outlier"]["attempts"]) == 24, "All detector/treatment configurations")
+    for a in runs["outlier"]["attempts"]:
+        (table, detail), meta = cached("outlier", "descriptive" if a["branch"] == "description" else "cv", a)
+        if a["branch"] == "description":
+            require(table.row_id.tolist() == C.index.tolist(), "Detector ID alignment")
+            flags[a["item"]] = table.outlier.to_numpy(dtype=bool)
+            rates.append({"detector": a["item"], "rows": len(C), "outliers": int(table.outlier.sum()), "rate": float(table.outlier.mean()),
+                          "compute_seconds": detail["seconds"], "warning_count": len(detail["warnings"]), "eps": detail["eps"]})
+            diagnostics.append({"branch": "description", "item": a["item"], "seconds": detail["seconds"], "warnings": json.dumps(detail["warnings"]), "details": json.dumps(meta["identity"]["parameters"])})
+        else:
+            row = table.iloc[0]; treatment_records.append(row.to_dict())
+            trace = pd.read_csv(out / "predictions" / (a["key"] + ".csv"), float_precision="round_trip")
+            ids = development.index[folds.eq(row.fold)]
+            require(trace.row_id.tolist() == ids.tolist() and np.array_equal(trace.truth, development.loc[ids, config.CREDIT_TARGET]), "Treatment prediction alignment")
+            require(meta["identity"]["train_ids"] == fingerprint(development.index[folds.ne(row.fold)].tolist()) and
+                    meta["identity"]["validation_ids"] == fingerprint(ids.tolist()), "Treatment fold identity")
+            require(trace.prediction.isin([0, 1]).all() and trace.probability.between(0, 1).all(), "Treatment finite predictions")
+            f1s = []
+            for label in (0, 1):
+                tp = ((trace.truth == label) & (trace.prediction == label)).sum()
+                fp = ((trace.truth != label) & (trace.prediction == label)).sum()
+                fn = ((trace.truth == label) & (trace.prediction != label)).sum()
+                f1s.append(2 * tp / (2 * tp + fp + fn))
+            # Existing independent arithmetic bound, not a cross-hardware
+            # baseline acceptance tolerance.
+            require(abs(float(np.mean(f1s)) - row.f1_macro) < 1e-15, "Treatment confusion arithmetic")
+            diagnostics.append({"branch": "treatment_cv", "item": a["item"], "seconds": row.compute_seconds, "warnings": row.warnings, "details": json.dumps(detail, sort_keys=True)})
+    jaccard, bounds = jaccard_tables(flags)
+    ks, treatment_cv = removal_ks(C, flags), pd.DataFrame(treatment_records)
+    treatment_selection = select_treatment(treatment_cv, fast)
+    means = {m: float(np.mean(treatment_cv.loc[treatment_cv.treatment.eq(m), "f1_macro"].to_numpy(dtype=np.float64))) for m in config.PHASE4_TREATMENTS}
+    chosen = next(m for m in config.PHASE4_TREATMENTS if means[m] >= max(means.values()) - .005)
+    require(chosen == treatment_selection.loc[treatment_selection.provisional_choice, "treatment"].iloc[0] and (fast or chosen == "Keep"), "Independently recomputed treatment choice changed")
+    for key, table in (("rates", pd.DataFrame(rates)), ("jaccard", jaccard.rename_axis("detector").reset_index()), ("jaccard_bounds", bounds.rename_axis("detector").reset_index()),
+                       ("ks", ks), ("cv", treatment_cv), ("diagnostics", pd.DataFrame(diagnostics)), ("selection", treatment_selection)):
+        save("tabular_outlier_" + key + ".csv", table, "outlier")
+    scaling = validate_saved_scaling(fast)
+    scale_base = base / "scaling"
+    common_id = {**runs["scaling"]["identity"], "branch": "common_post_treatment"}
+    common = scaling_cache_read(scale_base / "common", common_id, ["row_id", *config.CREDIT_NUMERIC], len(development))[0].set_index("row_id")
+    y = development[config.CREDIT_TARGET]
+    baseline, _ = _capture_warnings(lambda: scaling_levene(common, y))
+    levene, choices, scale_cv = [], [], []
+    for a in runs["scaling"]["attempts"]:
+        folder = "descriptive" if a["branch"] == "descriptive" else "cv"
+        meta = json.loads((scale_base / folder / (a["key"] + ".meta.json")).read_text(encoding="utf-8"))
+        cached_value = scaling_cache_read(scale_base / folder, meta["identity"], meta["columns"], meta["rows"])
+        require(cached_value is not None, "Scaling regenerated payload")
+        payload, detail = cached_value
+        choices.extend(detail["choices"])
+        if folder == "cv":
+            scale_cv.append(payload)
+        else:
+            tests, caught = _capture_warnings(lambda: scaling_levene(payload.set_index("row_id"), y))
+            tests["scaler"] = a["scaler"]
+            for column in ("statistic", "p_value", "effect_ratio_1_over_0"):
+                tests["baseline_" + column] = baseline[column].to_numpy()
+            tests["compute_seconds"], tests["warnings"] = detail["seconds"], json.dumps(detail["warnings"] + caught, sort_keys=True)
+            levene.append(tests)
+    levene = pd.concat(levene, ignore_index=True)
+    valid = levene.p_value.notna(); levene["p_bh_42"] = np.nan
+    levene.loc[valid, "p_bh_42"] = multipletests(levene.p_value.fillna(1.), method="fdr_bh")[1][valid]
+    levene["planned_family_size"] = 42
+    choices = pd.DataFrame(choices, columns=["feature", "n", "normality_test", "statistic", "p_value", "skewness", "iqr_outlier_rate", "undefined_reason", "p_bh", "chosen", "branch", "fold", "fit_ids_hash"])
+    scale_cv = pd.concat(scale_cv, ignore_index=True)
+    scale_selection = select_scaler(scale_cv, fast)
+    means = {m: float(np.mean(scale_cv.loc[scale_cv.scaler.eq(m), "f1_macro"].to_numpy(dtype=np.float64))) for m in config.PHASE4_SCALERS}
+    scaler_choice = next(m for m in config.PHASE4_SCALERS if means[m] >= max(means.values()) - .005)
+    require(scaler_choice == scale_selection.loc[scale_selection.provisional_choice, "scaler"].iloc[0] and (fast or scaler_choice == "Standard"), "Independently recomputed scaler choice changed")
+    for key, table in (("levene", levene), ("choices", choices), ("cv", scale_cv), ("selection", scale_selection)):
+        save("tabular_scaling_" + key + ".csv", table, "scaling")
+    # Domains are checked independently of matching selections or baselines.
+    for name, table in tables.items():
+        for metric in ("f1_macro", "mean_f1_macro", "p_value", "p_bh_63", "p_bh_42", "rate", "D", "pi"):
+            if metric in table:
+                require(table[metric].dropna().between(0, 1).all(), "Scientific metric domain: " + name + "/" + metric)
+        for metric in ("nrmse", "rmse", "mean_nrmse", "train_sd", "statistic", "effect_ratio_1_over_0"):
+            if metric in table:
+                require(np.isfinite(table[metric].dropna()).all() and table[metric].dropna().ge(0).all(), "Scientific finite/nonnegative metric: " + metric)
+    require(len(tables) == 15 and (ks.loc[ks.D.notna(), "D"] <= ks.loc[ks.D.notna(), "pi"] + 1e-15).all(), "All tables and nested KS bound")
+    print("REGENERATED_EVIDENCE_VALID: 15 tables reconstructed from caches; masks/folds/IDs/statistics and independent selections valid; no fits", flush=True)
+    return {"status": "PASS", "scientific_results": {name: scientific_digest(table) for name, table in tables.items()},
+            "regenerated_csv_sha256": {name: sha256_file((base / ("outlier" if name.startswith("tabular_outlier") else "scaling" if name.startswith("tabular_scaling") else "") if fast else result_dir) / name) for name in tables},
+            "selection": [independent_imputer, chosen, scaler_choice], "blas": runtime, "FAST": fast}
+
+
+def verify_review_clone(exact=False):
+    """Validate cold regenerated science. Difference reporting is not acceptance."""
+    setup = json.loads((config.ROOT / "review_clone_setup.json").read_text(encoding="utf-8"))
+    require(setup["full_phase4_present_at_setup"] is False and setup["baseline"] == "2f456a3", "Genuine cold clone setup")
+    for name in ("src/config.py", "src/tabular.py"):
+        require(sha256_file(config.ROOT / name) == setup["overlay"][name], "Clone source changed after setup")
+    require(setup["blas"] == blas_runtime(), "Cold clone kernel differs from prepared verification environment")
+    for name, digest in setup["baseline_csv_sha256"].items():
+        require(sha256_file(config.RESULTS_DIR / name) == digest, "Cold clone accepted reference bytes changed: " + name)
+    require(sha256_file(config.ROOT / "book/02_preprocessing_tabular.ipynb") != setup["overlay"]["book/02_preprocessing_tabular.ipynb"],
+            "Notebook outputs were never refreshed after cold setup")
+    notebook = json.loads((config.ROOT / "book/02_preprocessing_tabular.ipynb").read_text(encoding="utf-8"))
+    require(fingerprint([c["source"] for c in notebook["cells"]]) == setup["notebook_sources"], "Cold notebook sources changed")
+    cells = [c for c in notebook["cells"] if c["cell_type"] == "code" and "".join(c["source"]).strip()]
+    require([c["execution_count"] for c in cells] == list(range(1, len(cells)+1)), "Cold clone cell order")
+    require(not any(o["output_type"] == "error" for c in cells for o in c["outputs"]), "Cold clone notebook errors")
+    require("".join("".join(o.get("text", [])) for o in cells[0]["outputs"]) == "FAST=False\n", "Cold clone full mode")
+    streams = "".join("".join(o.get("text", [])) for c in cells for o in c["outputs"] if o["output_type"] == "stream")
+    require("Active OpenBLAS: " + json.dumps(blas_runtime(), sort_keys=True) in streams, "Notebook did not record the requested active kernels")
+    regenerated = verify_regenerated_evidence(False)
+    differences = numerical_difference_report()
+    if exact:
+        verify_exact_scientific_results()
+    result = {**regenerated, "status": "PASS" if differences["numerical_acceptance"] == "EXACT_MATCH" else "REVIEW_REQUIRED",
+              "execution_integrity": "PASS", "scientific_invariants": "PASS", "baseline": "2f456a3", "cold_full_notebook": True,
+              "numerical_report": differences, "timing_fields_excluded": list(config.PHASE4_TIMING_FIELDS), "code_cells": len(cells)}
+    write_json(config.ROOT / "review_clone_evidence.json", result)
+    print("COLD_CLONE_EXECUTION_PASS: regenerated caches and all 15 regenerated scientific tables verified; no model fits", flush=True)
+    print("NUMERICAL_ACCEPTANCE=" + differences["numerical_acceptance"], flush=True)
+    return result
+
+
+
+def compare_review_clones(default_name="b2_full_default", haswell_name="b2_full_haswell"):
+    """Compare the two students' regenerated full runs; never fits or accepts drift."""
+    base = config.PROCESSED_DIR / "fast/phase4/review_fixes"
+    roots = [base / default_name, base / haswell_name]
+    evidence = [json.loads((root / "review_clone_evidence.json").read_text(encoding="utf-8")) for root in roots]
+    for root, item in zip(roots, evidence):
+        require(item["execution_integrity"] == item["scientific_invariants"] == "PASS" and
+                item["selection"] == ["mice", "Keep", "Standard"], "Full regenerated evidence not valid")
+        for name, digest in item["regenerated_csv_sha256"].items():
+            require(sha256_file(root / "data/processed/full/phase4" / config.PHASE4_GENERATED_RESULTS / name) == digest, "Pair comparison evidence changed")
+    require(evidence[0]["blas"]["requested_core"] == "automatic" and
+            evidence[1]["blas"]["requested_core"].casefold() == "haswell" and
+            all(item["core"].casefold() == "haswell" for item in evidence[1]["blas"]["libraries"]), "Default/Haswell actual kernel evidence")
+    report = numerical_difference_report(roots[1] / "data/processed/full/phase4" / config.PHASE4_GENERATED_RESULTS,
+                                        roots[0] / "data/processed/full/phase4" / config.PHASE4_GENERATED_RESULTS,
+                                        output=base / "b2_full_comparison")
+    write_json(base / "b2_full_comparison" / "evidence.json", {"execution_integrity": "PASS", "runs": evidence, "comparison": report})
+    print("PAIR_EXECUTION_VALID; NUMERICAL_ACCEPTANCE=" + report["numerical_acceptance"], flush=True)
+    return report
+
+
+
+def run_review_fix_verification():
+    """F1-F7 smoke/fixture checks only. The cold full clone run is USER work."""
+    from unittest import mock
+    import contextlib
+    base = config.PROCESSED_DIR / "fast/phase4/review_fixes"
+    # Capture this invocation's accepted artifacts; no pre-existing local fixture
+    # or hard-coded file count is required to reproduce the verifier.
+    tracked = subprocess.check_output(["git", "ls-files"], cwd=config.ROOT, text=True).splitlines()
+    mutable = {"src/config.py", "src/tabular.py", "README.md",
+               "book/02_preprocessing_tabular.ipynb", "results/tabular_phase4_verification.csv"}
+    protected = {config.ROOT / name for name in tracked if name not in mutable}
+    protected.update(p for p in config.RAW_DIR.rglob("*") if p.is_file())
+    protected.update(p for p in config.PROCESSED_DIR.glob("*") if p.is_file())
+    protected.update(p for p in (config.PROCESSED_DIR / "full").rglob("*") if p.is_file())
+    snapshot = {str(p.relative_to(config.ROOT)): {"sha256": sha256_file(p), "mtime_ns": p.stat().st_mtime_ns}
+                for p in protected if p.is_file()}
+    write_json(base / "main_preservation.json", snapshot)
+    clone = prepare_review_clone("smoke_clone_" + str(time.time_ns()))
+    prefix = (config.RESULTS_DIR / "tabular_phase4_verification.csv").read_bytes()
+    records = []
+    def check(name, action, evidence):
+        start = time.perf_counter()
+        action()
+        records.append({"check": "P4_REVIEW_" + name, "status": "PASS", "seconds": time.perf_counter() - start,
+                        "evidence": evidence})
+        atomic_bytes(config.RESULTS_DIR / "tabular_phase4_verification.csv", prefix +
+                     pd.DataFrame(records).to_csv(index=False, header=False, lineterminator="\n").encode())
+        print("PASS P4_REVIEW_" + name, flush=True)
+    @contextlib.contextmanager
+    def fixture():
+        with mock.patch.multiple(config, ROOT=clone, RAW_DIR=clone / "data/raw", PROCESSED_DIR=clone / "data/processed", RESULTS_DIR=clone / "results"):
+            yield
+    def fatal(action, kind=SafetyContractViolation):
+        try:
+            action()
+        except kind:
+            return
+        raise AssertionError("Expected fatal contract/infrastructure failure")
+    def scientific_cases():
+        for name, contract in config.PHASE4_SCIENTIFIC_RESULTS.items():
+            table = pd.read_csv(config.RESULTS_DIR / name, float_precision="round_trip")
+            require(scientific_digest(table) == contract["sha256"], "Accepted scientific contract")
+            changed = table.copy()
+            for field in config.PHASE4_TIMING_FIELDS:
+                if field in changed:
+                    changed[field] += 10.
+            require(scientific_digest(changed) == scientific_digest(table), "Timing-sensitive scientific identity")
+        path = clone / "results/tabular_imputation_folds.csv"
+        before = path.read_bytes()
+        changed = pd.read_csv(path, float_precision="round_trip")
+        changed.compute_seconds += 10
+        with fixture():
+            write_csv(path, changed)
+        require(path.read_bytes() == before, "Valid accepted timing bytes overwritten")
+        broken = pd.read_csv(clone / "results/tabular_outlier_cv.csv", float_precision="round_trip")
+        broken.loc[0, "f1_macro"] += 1e-6
+        with fixture():
+            fatal(lambda: write_csv(config.RESULTS_DIR / "tabular_outlier_cv.csv", broken))
+        # Verify orchestration uses full mode without launching a full fit here.
+        with mock.patch.object(sys.modules[__name__], "run_imputation_review", return_value={"probe": True}) as runner:
+            require(imputation_prerequisite(False) == {"probe": True}, "Full prerequisite dispatcher")
+            runner.assert_called_once_with(fast=False)
+        with mock.patch.object(sys.modules[__name__], "run_outlier_review", return_value={"probe": True}) as runner:
+            require(outlier_prerequisite(False) == {"probe": True}, "Full outlier dispatcher")
+            runner.assert_called_once_with(fast=False)
+    check("F1_F2_scientific_identity", scientific_cases,
+          "All 15 accepted scientific contracts exact; only compute_seconds/seconds ignored; non-timing score tamper rejected; accepted CSV bytes preserved; full dispatcher probes mocked, NOT numerical full verification")
+    holder = {}
+    def recovery_and_cache():
+        with fixture():
+            # Start without either mode's Phase 4 artifacts or tracked imputation
+            # selection in this isolated clone: smoke must not depend on full.
+            missing = config.RESULTS_DIR / "tabular_imputation_selection.csv"
+            saved = missing.read_bytes()
+            missing.unlink()
+            try:
+                first = imputation_prerequisite(True)
+                second = imputation_prerequisite(True)
+                require(first["cache_hits"] == 0 and second["cache_hits"] == 40, "Real reconstruction miss/hit counts")
+                fastbase = config.PROCESSED_DIR / "fast/phase4"
+                (fastbase / "mask.csv").unlink()
+                (fastbase / "sample_ids.csv").write_bytes(b"corrupt")
+                attempt = json.loads((fastbase / "run.json").read_text())["attempts"][0]
+                atomic_bytes(fastbase / "reconstruction" / (attempt["key"] + ".meta.json"), b"null")
+                third = imputation_prerequisite(True)
+                require(third["cache_hits"] == 39 and (fastbase / "mask.csv").is_file(), "Missing/corrupt imputation recovery")
+                out = outlier_prerequisite(True)
+                again = outlier_prerequisite(True)
+                require(sum(a["cache_hit"] for a in out["attempts"]) == 0 and
+                        sum(a["cache_hit"] for a in again["attempts"]) == 24, "Real outlier cache counts")
+                # The payload checksum is strict even though scientific CSV
+                # reproducibility excludes timing columns.
+                a = again["attempts"][0]
+                atomic_bytes(fastbase / "outlier/descriptive" / (a["key"] + ".csv"), b"corrupt")
+                repaired = outlier_prerequisite(True)
+                require(sum(a["cache_hit"] for a in repaired["attempts"]) == 23, "Corrupt detector cache not regenerated")
+                first_scaling = run_scaling_review(True, use_cache=False)
+                second_scaling = run_scaling_review(True, use_cache=False)
+                for name in ("levene", "cv", "choices", "selection"):
+                    require(scientific_digest(first_scaling[name]) == scientific_digest(second_scaling[name]), "Smoke science nondeterministic")
+                cached = run_scaling_review(True)
+                require(sum(a["cache_hit"] for a in cached["attempts"]) == 36, "Scaling hit report")
+                cv_attempt = next(a for a in cached["attempts"] if a["branch"] == "cv")
+                sidecar = fastbase / "scaling/cv" / (cv_attempt["key"] + ".meta.json")
+                meta = json.loads(sidecar.read_text())
+                altered = {**meta["identity"], "environment": "changed"}
+                require(scaling_cache_read(sidecar.parent, altered, meta["columns"], 1) is None, "Changed dependency reused")
+                atomic_bytes(sidecar, b"null")
+                repaired = run_scaling_review(True)
+                require(sum(a["cache_hit"] for a in repaired["attempts"]) == 35, "Malformed scaling cache not regenerated")
+                require(not repaired["selection"].selected.any(), "Smoke supplied accepted selection")
+                holder["outlier"], holder["scaling"] = repaired, cached
+            finally:
+                atomic_bytes(missing, saved)
+        require(not (clone / "data/processed/full/phase4").exists(), "Smoke generated full artifacts")
+    check("F1_F2_smoke_recovery_cache_isolation", recovery_and_cache,
+          "REAL isolated-clone smoke: no Phase 4 cache; missing full selection not needed; 0/40/39 reconstruction hits, 0/24/23 outlier hits, 36/35 scaling hits; missing/corrupt artifacts regenerated; strict payload/dependency checks; deterministic uncached smoke; full Phase 4 remains absent")
+
+    def failure_policy():
+        original_scaler = scaling_pipeline
+        original_treatment = treatment_pipeline
+        def injected(builder, target, failure):
+            def build(name, *args):
+                pipeline = builder(name, *args)
+                if name == target:
+                    def fail(*args, **kwargs):
+                        raise failure
+                    pipeline.fit = fail
+                return pipeline
+            return build
+        with fixture():
+            with mock.patch.object(sys.modules[__name__], "scaling_pipeline", injected(original_scaler, "Robust", SafetyContractViolation("injected fold-local fitting violation"))):
+                fatal(lambda: run_scaling_review(True, use_cache=False))
+            with mock.patch.object(sys.modules[__name__], "treatment_pipeline", injected(original_treatment, "Capping", SafetyContractViolation("injected X/y alignment violation"))):
+                fatal(lambda: run_outlier_review(True, use_cache=False))
+            with mock.patch.object(sys.modules[__name__], "scaling_pipeline", injected(original_scaler, "Robust", ValueError("eligible estimator-local fixture failure"))):
+                result = run_scaling_review(True, use_cache=False)
+                rows = result["selection"].set_index("scaler")
+                require(not rows.loc["Robust", "eligible"] and rows.loc["Robust", "valid_folds"] == 0, "Scaling candidate not excluded")
+            with mock.patch.object(sys.modules[__name__], "treatment_pipeline", injected(original_treatment, "Capping", ValueError("eligible estimator-local fixture failure"))):
+                result = run_outlier_review(True, use_cache=False)
+                rows = result["selection"].set_index("treatment")
+                require(not rows.loc["Capping", "eligible"] and rows.loc["Capping", "exclusion_reason"], "Treatment candidate not excluded")
+            X, folds = load_development()
+            train = X.iloc[:10].drop(columns=config.CREDIT_TARGET)
+            y = X.iloc[:10][config.CREDIT_TARGET]
+            val = X.iloc[10:12].drop(columns=config.CREDIT_TARGET)
+            class BrokenEstimator:
+                def fit(self, *args): raise MemoryError("injected infrastructure failure")
+            fatal(lambda: candidate_predictions(BrokenEstimator(), train, y, val), MemoryError)
+            fatal(lambda: candidate_predictions(original_scaler("Standard"), train, y.iloc[::-1], val))
+            # A failed default cannot choose another treatment/scaler.
+            cv = pd.DataFrame([{"treatment": n, "fold": f, "f1_macro": np.nan if n == "Keep" else .8,
+                                "status": "invalid" if n == "Keep" else "valid", "reason": "fixture"}
+                               for n in config.PHASE4_TREATMENTS for f in range(1,6)])
+            fatal(lambda: select_treatment(cv, True))
+    check("F3_failure_policy", failure_policy,
+          "Injected fold-local fitting and alignment SafetyContractViolation stop 4.5/4.4; MemoryError propagates; only estimator-local failures excluded with five terminal folds and selection reasons; failed Keep default stops; no invalid cache reused")
+    def preservation():
+        for name, state in snapshot.items():
+            path = config.ROOT / name
+            require(sha256_file(path) == state["sha256"] and path.stat().st_mtime_ns == state["mtime_ns"], "Main artifact changed: " + name)
+        require((config.RESULTS_DIR / "tabular_phase4_verification.csv").read_bytes().startswith(prefix), "Prior verifier evidence changed")
+    check("accepted_science_phase1_3_preservation", preservation,
+          f"{len(snapshot)} main tracked/raw/prepared/accepted full cache/result files byte-and-mtime identical; prior accepted verifier rows remain exact byte prefix; all numerical executions isolated; cold full Notebook 02 verification deliberately pending USER run")
+    write_json(base / "smoke_review_evidence.json", {"status": "PASS", "records": records, "clone": str(clone),
+               "full_verification_launched": False, "full_clone_acceptance": "pending user execution"})
+    print("REVIEW_SMOKE_FIXES_PASS; genuine cold full Notebook 02 acceptance remains pending user execution", flush=True)
     return pd.DataFrame(records)
 
 

@@ -1,0 +1,108 @@
+{
+  "comprehensive_numerical_equivalence": "NOT_CERTIFIED",
+  "differences": 536,
+  "execution_acceptance": "PASS",
+  "files": [
+    {
+      "byte_identical": false,
+      "sanitizations": [
+        {
+          "json_pointer": "/runtime_python",
+          "operation": "replace_absolute_local_interpreter_path",
+          "reason": "Remove machine-specific filesystem location from publication metadata; no scientific fields changed",
+          "replacement": "<repo>/.venv/Scripts/python.exe"
+        }
+      ],
+      "source_bytes": 3058,
+      "source_path": "data/processed/fast/phase4/review_fixes/b2_full_default/review_clone_setup.json",
+      "source_sha256": "27238912304eddb315887857e09ef1c04d702355c68fd2c884c901a120b057f4",
+      "tracked_bytes": 3014,
+      "tracked_path": "results/phase4a_evidence/cooperlake/review_clone_setup.json",
+      "tracked_sha256": "2454e4e96bf776a928478f5f45d105f679c15e0b86c76fc38ef0a6c7c687fbe1"
+    },
+    {
+      "byte_identical": true,
+      "sanitizations": [],
+      "source_bytes": 4375,
+      "source_path": "data/processed/fast/phase4/review_fixes/b2_full_default/review_clone_evidence.json",
+      "source_sha256": "811ab08511a04b65e8327c0dd8ecb1aeb8eb6cb4c974bb7c160e637b3b3092c1",
+      "tracked_bytes": 4375,
+      "tracked_path": "results/phase4a_evidence/cooperlake/review_clone_evidence.json",
+      "tracked_sha256": "811ab08511a04b65e8327c0dd8ecb1aeb8eb6cb4c974bb7c160e637b3b3092c1"
+    },
+    {
+      "byte_identical": false,
+      "sanitizations": [
+        {
+          "json_pointer": "/runtime_python",
+          "operation": "replace_absolute_local_interpreter_path",
+          "reason": "Remove machine-specific filesystem location from publication metadata; no scientific fields changed",
+          "replacement": "<repo>/.venv/Scripts/python.exe"
+        }
+      ],
+      "source_bytes": 3044,
+      "source_path": "data/processed/fast/phase4/review_fixes/b2_full_haswell/review_clone_setup.json",
+      "source_sha256": "717c868069db753bb418ead8d552302e7ad2af395718049a71a13cd33a4289c6",
+      "tracked_bytes": 3000,
+      "tracked_path": "results/phase4a_evidence/haswell/review_clone_setup.json",
+      "tracked_sha256": "d9222f0259a14596693cc867a45da432f844166c902d5a89c0513186ab7d3994"
+    },
+    {
+      "byte_identical": true,
+      "sanitizations": [],
+      "source_bytes": 4378,
+      "source_path": "data/processed/fast/phase4/review_fixes/b2_full_haswell/review_clone_evidence.json",
+      "source_sha256": "42b8214ec3caecd6faa83736e342779ca3b2fa2c7bb5ccde8298ba6006913886",
+      "tracked_bytes": 4378,
+      "tracked_path": "results/phase4a_evidence/haswell/review_clone_evidence.json",
+      "tracked_sha256": "42b8214ec3caecd6faa83736e342779ca3b2fa2c7bb5ccde8298ba6006913886"
+    },
+    {
+      "byte_identical": true,
+      "sanitizations": [],
+      "source_bytes": 110081,
+      "source_path": "data/processed/fast/phase4/review_fixes/b2_full_comparison/differences.csv",
+      "source_sha256": "4071af329e09b1494b899607f02bae38051d33d2f3e34a6d8f9ade5dea5ec505",
+      "tracked_bytes": 110081,
+      "tracked_path": "results/phase4a_evidence/comparison/differences.csv",
+      "tracked_sha256": "4071af329e09b1494b899607f02bae38051d33d2f3e34a6d8f9ade5dea5ec505"
+    },
+    {
+      "byte_identical": true,
+      "sanitizations": [],
+      "source_bytes": 187,
+      "source_path": "data/processed/fast/phase4/review_fixes/b2_full_comparison/summary.json",
+      "source_sha256": "33eec2b8153056b1454ddc77fe9cc970f168dee287cbaa0b6bcd13da659a7e8f",
+      "tracked_bytes": 187,
+      "tracked_path": "results/phase4a_evidence/comparison/summary.json",
+      "tracked_sha256": "33eec2b8153056b1454ddc77fe9cc970f168dee287cbaa0b6bcd13da659a7e8f"
+    },
+    {
+      "byte_identical": true,
+      "sanitizations": [],
+      "source_bytes": 9647,
+      "source_path": "data/processed/fast/phase4/review_fixes/b2_full_comparison/evidence.json",
+      "source_sha256": "e552cafedfed08545befd07365b1fb3b2074c03d7b911ad249ab4abb66e4bd01",
+      "tracked_bytes": 9647,
+      "tracked_path": "results/phase4a_evidence/comparison/evidence.json",
+      "tracked_sha256": "e552cafedfed08545befd07365b1fb3b2074c03d7b911ad249ab4abb66e4bd01"
+    }
+  ],
+  "knn_related_fields": 76,
+  "publication_controls": {
+    "path": "results/phase4a_evidence/.gitattributes",
+    "purpose": "Preserve existing LF bytes for published JSON/CSV records across checkouts despite core.autocrlf=true; no payload conversion performed",
+    "sha256": "03306c57bc8de5e83b994ae8bbb73d5e3fe5ae21db859b7523108982368c9eba"
+  },
+  "publication_note": "Sanitized setup files are publication records, not executable replacements for original setup artifacts. All scientific fields and all five other payload files are unchanged.",
+  "purpose": "Small tracked publication copies of accepted Phase 4A profile/comparison evidence; originals remain authoritative runtime artifacts",
+  "raw_haswell_and_pair_numerical_status": "REVIEW_REQUIRED",
+  "safety_review": {
+    "credentials_or_other_user_host_paths": "No such content found in selected records during structured/text review",
+    "machine_specific_paths": "Only the two /runtime_python strings required replacement; originals retained",
+    "raw_datasets_caches_backup_zips_included": false
+  },
+  "schema_version": 1,
+  "scientific_conclusion_acceptance": "APPROVED_PROFILE_SPECIFIC",
+  "scope": "Only tested pinned-Windows Cooperlake and Haswell profiles; no generic tolerance or untested-platform certification"
+}

@@ -1,0 +1,50 @@
+{
+  "baseline": "2f456a3",
+  "baseline_csv_sha256": {
+    "tabular_imputation_diagnostics.csv": "1d9ee05e403282efb50d0a7d512eb30357424c91f473d653f03019ee3788f7a0",
+    "tabular_imputation_folds.csv": "361e6e5c0cb7adb43e75c6d91d759e98996c19df71b51fc4114bde72dde7d3a5",
+    "tabular_imputation_selection.csv": "9d837b0f9074e853511658e0ae96fa4d38a408f64e773c93cd1445f5a144b937",
+    "tabular_imputation_summary.csv": "fbad24779aa8726413fc9d8565003dd0c74799796503f11d94ad2b48fdc066db",
+    "tabular_outlier_cv.csv": "b5186c344f435026f0f331d9c5a2a88bc918efecc1f883ef277f8961f3641700",
+    "tabular_outlier_diagnostics.csv": "ebe6a9fdbf5beb05fd4988364526734685b5513557b75907568e419d21bf4f08",
+    "tabular_outlier_jaccard.csv": "f04f10f1bce7e0fa9e3d546fe936916a2acdf17538474523c0f2a1a141719e05",
+    "tabular_outlier_jaccard_bounds.csv": "81f7c156f525a9c0399b10219da62c83ec563e96f99a9c2e687e7ca23bf017c5",
+    "tabular_outlier_ks.csv": "35b248f96ad97b1498055d822ac94348410723930d9c64f43fff79ce7013016e",
+    "tabular_outlier_rates.csv": "9e98ca73af94188184a4a632d4841d487643f78b790d953cf4ed2f83c3946cff",
+    "tabular_outlier_selection.csv": "034c8fc44648c271b6c0a381b8ac697ec8430af0b5c91bf5614b8d18cd5fcefb",
+    "tabular_scaling_choices.csv": "47225f9ca50c8a931f81569c533903dea308ffade7a1ac550de1eca585a27013",
+    "tabular_scaling_cv.csv": "c1dfee82f1b0417c724dcf0762df784494b911da4ccc103e5e8b35b85919780a",
+    "tabular_scaling_levene.csv": "95c286593c75cfea191b3e3c9844ba9fd5c5b48df4549e3a7afa9e5f34351c6f",
+    "tabular_scaling_selection.csv": "67ce2440ac49725af8bf5ef8372f2207616bd9923ef35db309680016082b3133"
+  },
+  "blas": {
+    "libraries": [
+      {
+        "configuration": "OpenBLAS 0.3.23.dev  USE64BITINT DYNAMIC_ARCH NO_AFFINITY Cooperlake MAX_THREADS=24",
+        "core": "Cooperlake",
+        "library_sha256": "57b87772bf676b5c2d718c79dddc9f039d79ec3319fee1398cc305adff7b69e5",
+        "package": "numpy",
+        "threads": 1
+      },
+      {
+        "configuration": "OpenBLAS 0.3.27 DYNAMIC_ARCH NO_AFFINITY Cooperlake MAX_THREADS=24",
+        "core": "Cooperlake",
+        "library_sha256": "2ee0262b429173f6fa3569d7b242e696736996210b2152c73fbce0b5d61dcfc1",
+        "package": "scipy",
+        "threads": 1
+      }
+    ],
+    "requested_core": "automatic"
+  },
+  "copied_prepared_inputs_only": true,
+  "full_phase4_present_at_setup": false,
+  "notebook_sources": "505bd04628cd19f31bb73497f3982165e069ee3932a0b2ea1a6c855e643d0f10",
+  "overlay": {
+    "README.md": "c3f6e40c5ea45adf2483eee00f3627fc9c5761564530ad12397bf07317764cbc",
+    "book/02_preprocessing_tabular.ipynb": "abcb2f0180582dde5c82a3cd52b1fc8e1d9404b87a319dc1b49abaab72bb0dc2",
+    "results/tabular_phase4_verification.csv": "de596509fac7c7adc53d7892b633cd51eda18a5fd6a179835f15d19d7c3e9af6",
+    "src/config.py": "96f2f797e090dddcc3b61d1eec61209e19dae4d642819b2968b7c7f52db40e6d",
+    "src/tabular.py": "035eb64b9b9e92b04b7946f8d9516a96eeef0863760eaf96a170064bfe29f058"
+  },
+  "runtime_python": "<repo>/.venv/Scripts/python.exe"
+}

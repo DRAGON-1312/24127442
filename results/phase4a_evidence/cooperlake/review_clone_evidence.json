@@ -1,0 +1,78 @@
+{
+  "FAST": false,
+  "baseline": "2f456a3",
+  "blas": {
+    "libraries": [
+      {
+        "configuration": "OpenBLAS 0.3.23.dev  USE64BITINT DYNAMIC_ARCH NO_AFFINITY Cooperlake MAX_THREADS=24",
+        "core": "Cooperlake",
+        "library_sha256": "57b87772bf676b5c2d718c79dddc9f039d79ec3319fee1398cc305adff7b69e5",
+        "package": "numpy",
+        "threads": 1
+      },
+      {
+        "configuration": "OpenBLAS 0.3.27 DYNAMIC_ARCH NO_AFFINITY Cooperlake MAX_THREADS=24",
+        "core": "Cooperlake",
+        "library_sha256": "2ee0262b429173f6fa3569d7b242e696736996210b2152c73fbce0b5d61dcfc1",
+        "package": "scipy",
+        "threads": 1
+      }
+    ],
+    "requested_core": "automatic"
+  },
+  "code_cells": 16,
+  "cold_full_notebook": true,
+  "execution_integrity": "PASS",
+  "numerical_report": {
+    "differences": 0,
+    "numerical_acceptance": "EXACT_MATCH",
+    "policy": "report_only_no_tolerance",
+    "selections_alone_do_not_authorize_acceptance": true,
+    "tolerance": null
+  },
+  "regenerated_csv_sha256": {
+    "tabular_imputation_diagnostics.csv": "0a19b23c03ee0b9b3866634946223bd9f8ed3a3a52871657cbf6ab500dd1eef3",
+    "tabular_imputation_folds.csv": "2f04d2d8baa1c7f2f0244dea941b240fc1589afd5ec84aee9b7fe1026e7d4090",
+    "tabular_imputation_selection.csv": "dfc26032adfc90f5ac0a7e9efa880c3a88d3d93debfda736b737e820927e5b09",
+    "tabular_imputation_summary.csv": "075978f56e244548f3788bf3e49c3c123d37e0320d972a8d7f3d4b3b519c04ff",
+    "tabular_outlier_cv.csv": "565711d48ac1329e297102ec7b6e1bed4e614ecb5bda750bbf6c687ba60633e1",
+    "tabular_outlier_diagnostics.csv": "6a280b4893c34bb38c565854d368a0a6011100febe04a34296f62f9897933590",
+    "tabular_outlier_jaccard.csv": "d0e46d4baf2328ef68da114252c89dbf49787b1faa5cd44c5830674f2cd3298f",
+    "tabular_outlier_jaccard_bounds.csv": "dbd800f899df2e6f8446b97486845830e8ed8ccc4c0a61f29975a07bcdb05b8a",
+    "tabular_outlier_ks.csv": "78f91e9c1a23991a166c6ff030c45ab0a11ad2443dd6481b8d8946203eb2de82",
+    "tabular_outlier_rates.csv": "634f06c6c2f81537dde0253be886faee516807fcf27d6cdee4464e7f8af1928d",
+    "tabular_outlier_selection.csv": "150e40657ea26cd81ea860160ca6f1594ebd8a82a0a72038b8adc68514378696",
+    "tabular_scaling_choices.csv": "51a28ef57d23499811806cb97fd6321a54a108f9fe3c979ef41b6e0b17bd9c11",
+    "tabular_scaling_cv.csv": "3a8b2ea4d9705dcacc8c721f74b7e26152db0b13b9d3a2126e3118ce488fdbea",
+    "tabular_scaling_levene.csv": "5e36363894a313a37e9bd58bf7f3a9eba6104ad682f9c16647e1b4750fec7a5e",
+    "tabular_scaling_selection.csv": "b57356e8b1844827a29575dd9708ce97b56edec482b268b68b7f47d1001c4dee"
+  },
+  "scientific_invariants": "PASS",
+  "scientific_results": {
+    "tabular_imputation_diagnostics.csv": "729700fe7a5cf9ee5dead0ebde8eb906808102e28794c92f209b5ec7be3f6d83",
+    "tabular_imputation_folds.csv": "a4445db916704d0cbf386ff86400844a893cf7cc0fb3639dcb1397fc8f707ec6",
+    "tabular_imputation_selection.csv": "21313cd2d09e272de5e5866a9214012e8c5cd6934824ae74652b8f58acda97aa",
+    "tabular_imputation_summary.csv": "d9676a8567f153709cf15c3fb0cbe0ac0cf90a631ddff07d9e9b6eb792018e3c",
+    "tabular_outlier_cv.csv": "9afb9778407bd546f70931b6b7a06ee5a862ac97e54c695797d58128dcb5f8f2",
+    "tabular_outlier_diagnostics.csv": "1ecc318143813ff78f82c74199d65caca1ad2136f39081729b4fe5dec92ef25b",
+    "tabular_outlier_jaccard.csv": "35f21ec3b0bf474fc66948a89badcded90c0665ce079ec156b1c9a2265e7d771",
+    "tabular_outlier_jaccard_bounds.csv": "a64eb09d6a97d39e01d1713cda91b80a16a1a193bf20f35654fd05867ae71cfc",
+    "tabular_outlier_ks.csv": "8b649e2165e81368196f0a07c1c2347c7fca08b1f9da7ddafc209accf1f63536",
+    "tabular_outlier_rates.csv": "0bc490ee8a591edc704c3b8382ed88823e2d4cd5c58a5d09eba4d836bd6d0c23",
+    "tabular_outlier_selection.csv": "bc3444fde1d475bb7295bec669fe6aaf8ff23fa7531743475b9da27d44d29a9f",
+    "tabular_scaling_choices.csv": "8d305a568b3d9187ac0a6603320b73ad085751b61b129b1e9ce18b8f20b8d1d8",
+    "tabular_scaling_cv.csv": "5651b8432c5015ebb249881a3636b9e1f10410b76aed58b9470202af546e7fb6",
+    "tabular_scaling_levene.csv": "f5550788c9f5b8fe88a54ad5611f84044b02832ab69803766b10f984aa851edc",
+    "tabular_scaling_selection.csv": "86bcedb87bde5726f2b130ae3b534a422b19e9e8279f1918c7e00a11dedbfdb9"
+  },
+  "selection": [
+    "mice",
+    "Keep",
+    "Standard"
+  ],
+  "status": "PASS",
+  "timing_fields_excluded": [
+    "compute_seconds",
+    "seconds"
+  ]
+}

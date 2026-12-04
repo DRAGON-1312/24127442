@@ -1,0 +1,7 @@
+{
+  "differences": 536,
+  "numerical_acceptance": "REVIEW_REQUIRED",
+  "policy": "report_only_no_tolerance",
+  "selections_alone_do_not_authorize_acceptance": true,
+  "tolerance": null
+}

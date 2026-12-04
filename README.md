@@ -6,12 +6,20 @@ Repository cá nhân: <https://github.com/DRAGON-1312/24127442>
 
 GitHub Pages: <https://dragon-1312.github.io/24127442/>
 
-Phase 1 has published the index. The current specification is **Design V3.4**.
+Phase 1 has published the index. The current specification is **Design V3.5**.
 Phase 2 is accepted, with approved G2 decisions, preparation and split/CV manifests.
 **Phase 3 (Tabular EDA) is accepted and committed** at
 `938d79c3bee118d59ce3921187c85fd5b1bda99e`.
-**Checkpoint 4A.1 has passed technical review and awaits final documentation
-verification.** Sections 4.4 onward have not been implemented.
+**Phase 4A Sections 4.3-4.5 are officially accepted**, following Claude Code's
+final independent **ACCEPT** recommendation as communicated by the student.
+Checkpoint commits are `6d3e3b8` (4A.1), `038d144` (4A.2) and `2f456a3` (4A.3).
+The accepted review fixes remain in the working tree pending the student's Git
+approval. MICE, Keep and Standard remain selected. Cooperlake is the canonical
+exact scientific reference; tested Haswell execution and scientific-conclusion
+stability are accepted under the approved profile-specific policy. Comprehensive
+cross-hardware numerical equivalence remains **NOT_CERTIFIED**; all 536 differences,
+including 76 KNN-related fields, remain disclosed. The Section 4.4 candidate-
+exclusion/schema task remains **OPEN_PRE_PHASE4B**. Section 4.6 onward is not implemented.
 
 ## Dữ liệu và phạm vi
 
@@ -346,20 +354,20 @@ chốt theo các thí nghiệm V3; không tự suy đoán tên file ở Phase 1.
 
 1. Hoàn thiện bốn notebook và report; thêm cả năm chương vào `_toc.yml`.
 2. Đặt `FAST=False`, cố định seed 42, checksum/revision và tham số V3.
-3. Xác minh đường dẫn cache `data/processed/full/` trong repo trước khi xóa cache;
-   chạy lại từ đầu theo thứ tự 01 → 04, mỗi notebook tự tạo lại dữ liệu cần thiết.
-4. Chạy từng lệnh dưới đây từ thư mục gốc; chọn kernel của môi trường `.venv`.
+3. Preserve accepted scientific CSVs, valid caches and reviewed notebook outputs.
+   Verify regeneration in isolated clones/fixtures; do not clear main caches.
+4. Use the appropriate pinned kernel in the isolated clone, retain regenerated
+   results separately and review integrity/numerical evidence before promotion.
 5. Build local; kiểm tra mọi output, ghi runtime thực đo. Mục tiêu 90 phút trên CPU
    chưa được xác minh ở Phase 1.
-6. Commit notebook có output và CSV bắt buộc, push, xác nhận CI development rồi
-   chạy workflow thủ công với `publication_stage=final`. Kiểm tra deploy và toàn
-   bộ chương trên Pages. Giữ link ổn định đến hết kỳ chấm điểm.
+6. Propose result/output changes only after explicit review and approval. Retain
+   immutable accepted baselines; commit/push and final workflow dispatch remain
+   separate student-authorized publication actions. After authorization, confirm
+   development CI, dispatch `publication_stage=final`, verify deployment/all
+   chapters on Pages and retain the stable link through grading.
 
 ```powershell
-& .\.venv\Scripts\jupyter.exe nbconvert --to notebook --execute --inplace book/01_EDA_tabular.ipynb
-& .\.venv\Scripts\jupyter.exe nbconvert --to notebook --execute --inplace book/02_preprocessing_tabular.ipynb
-& .\.venv\Scripts\jupyter.exe nbconvert --to notebook --execute --inplace book/03_EDA_text.ipynb
-& .\.venv\Scripts\jupyter.exe nbconvert --to notebook --execute --inplace book/04_preprocessing_text.ipynb
+# Build saved, reviewed outputs; execute only in an isolated clone.
 & .\.venv\Scripts\jupyter-book.exe build book/ --all --warningiserror --keep-going
 ```
 
@@ -423,7 +431,8 @@ revision mô hình thuộc Phase 6. Không có dữ liệu được tải trong 
 
 ## Checkpoint 4A.1 — independent review fixes
 
-**Status:** Technical review passed; awaiting final documentation verification.
+**Status: accepted.** The following checkpoint record is historical; final Phase 4A
+independent acceptance and its approved limitations are recorded in the closeout report.
 
 Section 4.3 uses the accepted 25,931-row development population, seven numeric
 features, one shared 17,832-cell mask, and the existing five manifest folds.
@@ -502,7 +511,8 @@ introduced by these fixes.
 
 These six findings were manually recorded during the independent review fixes.
 They are preserved separately from `results/tabular_phase4_verification.csv`,
-which contains exactly the 11 reproducible automated verifier rows. The manual
+which originally contained 11 reproducible automated verifier rows at this
+checkpoint and now includes later append-only verification/acceptance evidence. The manual
 findings are not additional automated PASS rows. No tests were rerun for these
 final documentation corrections.
 
@@ -516,15 +526,16 @@ final documentation corrections.
 | `N6_README_status_and_reproduction_commands` | Corrected manual finding: the earlier row inaccurately asserted that README already reported Phase 3 as accepted and the current checkpoint status accurately. README still contained the stale statements that Phase 3 was uncommitted and Phase 4 was not implemented. R2 now states that Phase 3 is accepted and committed, and Checkpoint 4A.1 has passed technical review and awaits final documentation verification. The retained reproduction commands, Linux limitation and thread setup remain documented. This is manual documentation evidence. |
 
 **Deferred to Phase 7:** native Linux numerical verification, cross-platform
-numerical tolerance and staging cleanup. The historical native Linux text-only
+staging cleanup and unrelated native Linux numerics. Windows cross-hardware
+numerical reporting is addressed by B2 below. The historical native Linux text-only
 check above is separate from the deferred numerical verification.
 
 
-## Checkpoint 4A.2 ? Outlier detection and treatment (Section 4.4)
+## Checkpoint 4A.2 — Outlier detection and treatment (Section 4.4)
 
 Implemented against the assignment, Design V3.5 and the approved Phase 4A
 Implementation Specification, limited by the current request to Section 4.4.
-The confirmed pre-existing deletion of the Phase 2?3 history was restored from
+The confirmed pre-existing deletion of the Phase 2–3 history was restored from
 accepted HEAD 6d3e3b8. No other earlier README history was rewritten.
 
 Full development: 25,931 rows, seven numeric features. Descriptive MICE +
@@ -576,17 +587,18 @@ Heavy evidence and logs use `data/processed/{full,fast}/phase4/outlier/`; seven
 approved `results/tabular_outlier_*.csv` files hold the full measured outputs.
 Smoke results cannot overwrite these files or supply an accepted selection.
 
-Accepted raw/prepared data, splits/folds, Phase 1?3 outputs and 4A.1 CSVs retain
+Accepted raw/prepared data, splits/folds, Phase 1–3 outputs and 4A.1 CSVs retain
 bytes and mtimes; the original verification evidence is retained. Section 4.3
 is validated and loaded without rewriting accepted experiment artifacts.
 Native Linux numerical checks remain deferred to Phase 7 as previously recorded.
-Checkpoint 4A.2 stops here for approval; Section 4.5 onward is not implemented.
-No commit, push or publication has been performed.
+Checkpoint 4A.2 is accepted at `038d144`; Section 4.5 was subsequently accepted
+at `2f456a3`. These are historical checkpoint records. Phase 4B remains unimplemented,
+and the mandatory Section 4.4 schema task remains `OPEN_PRE_PHASE4B`.
 
 
 ## Checkpoint 4A.3 - Scaling (Section 4.5)
 
-**Status: full technical verification complete; awaiting user approval.**
+**Status: accepted at `2f456a3`, with final Phase 4A independent ACCEPT confirmed.**
 Accepted baseline: 038d144089ac643f03e03c616dd7eccf37209244. Upstream MICE and
 Keep remain unchanged. Section 4.5 implements Standard, MinMax, Robust,
 Quantile-uniform, Quantile-normal and Rule with original F0 manifest folds,
@@ -670,7 +682,7 @@ acceptance evidence is appended as 4A3_FULL_ rows.
 Read-only validation of saved full outputs, from repository root:
 
 ```powershell
-Set-Location -LiteralPath 'C:\HCMUS\Data Mining\Preprocessing\24127442'
+Set-Location -LiteralPath (git rev-parse --show-toplevel)
 & .\.venv\Scripts\python.exe -B -u -X utf8 -m src.tabular --scaling --verify --full
 ```
 
@@ -686,6 +698,404 @@ entries. For an explicitly requested experiment on missing/invalid new caches,
 use `.venv/Scripts/python.exe -B -u -X utf8 -m src.tabular --scaling --full`;
 completed valid entries remain reusable. Do not delete accepted caches.
 
-No specification blocker remains. Native Linux numerical checks and whole-project
-runtime remain deferred to Phase 7 as previously documented. Stop at Checkpoint
-4A.3 for approval. No commit, push, publication or Section 4.6+ is performed.
+Phase 4A is officially accepted within the approved profile-specific scope.
+Native Linux numerical checks and whole-project runtime remain deferred to Phase 7.
+The Section 4.4 candidate-exclusion/schema conflict remains `OPEN_PRE_PHASE4B`;
+Section 4.6+ is unimplemented. No commit, push or publication is authorized here.
+
+
+## Phase 4A independent-review fixes (F1-F7)
+
+F1-F2: Notebook 02 calls the approved reconstruction and outlier runners in its
+active experiment mode. Missing or invalid artifacts are regenerated; valid cache
+entries are checked against current dependencies, schema and payload SHA-256.
+Printed hit counts reflect actual decisions. Scientific comparisons exclude only
+`compute_seconds` and `seconds`; scores are not rounded. Valid accepted main
+result CSVs retain their original bytes and timings.
+
+F3: targeted fixtures verify eligible estimator-specific candidate exclusions,
+all five terminal fold records and stopping when the default candidate fails.
+The full-mode Section 4.4 exclusion/schema branch remains `OPEN_PRE_PHASE4B`;
+accepted no-exclusion full runs do not verify that branch end to end. Leakage,
+alignment, schema, integrity and infrastructure failures stop execution. F4 repairs mathematical text. F5-F6 add measured violin, KS/BH
+and Jaccard interpretation. F7 updates the design and implementation status.
+MICE, Keep and Standard, all parameters, data values, manifests and selection
+rules remain unchanged. Phase 4B is not implemented; Phase 7 deferrals remain.
+
+Fixture evidence is appended to `results/tabular_phase4_verification.csv` with
+`P4_REVIEW_` names. Detailed local logs are under
+`data/processed/fast/phase4/review_fixes/`. Reproduce only the isolated smoke and
+corruption checks with:
+
+```powershell
+Set-Location -LiteralPath (git rev-parse --show-toplevel)
+& .\.venv\Scripts\python.exe -B -u -X utf8 -c "from src.tabular import run_review_fix_verification; run_review_fix_verification()"
+if ($LASTEXITCODE -ne 0) { throw 'Review fixture verification failed' }
+```
+
+### B1 output synchronization and B2 numerical portability
+
+Notebook 02 saved outputs were synchronized from the successful `b2_full_default`
+after checking identical code-cell sources and matching configuration/module and
+reconstruction, outlier and scaling runtime-source fingerprints. All 16 code-cell
+outputs, execution counts and execution metadata match this full run. The initial
+reconstruction output shows 0/40 hits; all three Active OpenBLAS lines and the
+NUMERICAL_REPORT line are retained. Obsolete approval/process prose was removed, and local absolute paths
+are excluded from published outputs. Scientific values and figures are retained.
+
+Three separate contracts apply:
+
+1. **Artifact integrity:** cache identities, completion status, SHA-256, schema,
+   manifests and row/label alignment remain strict. Cache identities include the
+   actual NumPy and SciPy OpenBLAS core names, library hashes and thread counts.
+   An environment variable alone is not proof that a requested kernel is active.
+2. **Exact science:** `verify_exact_scientific_results()` compares regenerated full
+   tables to the accepted scientific contracts without rounding or tolerance,
+   excluding only `compute_seconds` and `seconds`. For exact repeated-run checks,
+   pass two regenerated result directories as `directory` and `reference`.
+3. **Hardware portability:** normal execution saves actual regenerated tables to
+   `data/processed/full/phase4/generated_results/`, preserving accepted `results/`
+   CSVs. Every changed metric, method/fold/feature, baseline/regenerated value and
+   absolute/relative difference is reported in `numerical_review/differences.csv`.
+   Its summary is `EXACT_MATCH` or **REVIEW_REQUIRED**. No nonzero difference is
+   automatically accepted, however small or whether selections remain unchanged.
+   No numerical tolerance was inferred from the observed Haswell differences.
+
+`scientific_result_identity` and `write_csv` use the same schema/exact-versus-report
+policy. Baseline references cannot be silently overwritten. The strengthened
+`verify_review_clone()` reconstructs all 15 tables directly from regenerated
+cache payloads, prediction traces, masks and manifests, verifies scientific domains
+and independently recomputes selections. Baseline copies cannot supply a passing
+regenerated-evidence verdict. Existing independent arithmetic bounds are internal
+consistency checks, not cross-hardware baseline acceptance tolerances.
+
+### Approved Phase 4A profile-specific scientific acceptance policy
+
+The student explicitly approved this policy after reviewing the two completed full
+cold-clone runs and all 536 changed fields. It supersedes historical statements
+that these runs or this policy approval were pending. Historical verification rows
+and raw numerical reports remain unchanged.
+
+| Acceptance axis | Default / Cooperlake | Forced Haswell |
+| --- | --- | --- |
+| Execution and artifact integrity | PASS | PASS |
+| Scientific invariants and independent selections | PASS | PASS |
+| Scientific-conclusion stability | Accepted canonical reference | Accepted for this tested profile |
+| Exact scientific comparison to canonical reference | EXACT_MATCH: all 15 tables, 0 differences | REVIEW_REQUIRED: 536 changed fields |
+| Comprehensive cross-hardware numerical equivalence | Not certified by this two-profile comparison | Not certified |
+
+Binding scope and safeguards:
+
+1. **Canonical reference:** accepted `results/tabular_*.csv` scientific tables
+   remain immutable Cooperlake references. Exact scientific verification excludes
+   only `compute_seconds` and `seconds`; no rounding or numerical tolerance is added.
+2. **Tested execution portability:** the completed Windows/pinned-environment
+   Cooperlake and Haswell runs are accepted for execution portability and verified
+   stability of scientific conclusions. Both report execution integrity and
+   scientific invariants PASS and independently select MICE / Keep / Standard.
+3. **Numerical disclosure:** retain and disclose all **536 differences**, including
+   **76 KNN-related fields**. Do not assert comprehensive numerical equivalence or
+   classify every difference as roundoff. Stored Haswell and pair-comparison
+   numerical verdicts remain `REVIEW_REQUIRED`, separate from approved execution
+   and scientific-conclusion acceptance.
+4. **Strict safeguards:** artifact/cache checksums, dependency identities, schemas,
+   manifests, row/label alignment, scientific invariants and independent selection
+   checks remain mandatory. Accepted result CSVs, scientific methods, parameters
+   and selection rules are unchanged.
+5. **No arbitrary tolerance:** no generic `atol`/`rtol` or threshold inferred from
+   observed Haswell differences is introduced. Exact verification remains available.
+6. **Preserved limitations:** the KNN donor-boundary mechanism is an unverified
+   explanation; comprehensive numerical error analysis is unfinished. These are
+   documented limitations deferred to Phase 7 if needed, as expressly approved.
+   They do not block the profile-specific Phase 4A acceptance defined here.
+7. **No extrapolation:** observed stability applies only to the two tested profiles
+   in the recorded pinned Windows environment. It establishes no claim for untested
+   hardware, BLAS builds, operating systems or native Linux numerics.
+
+Supporting saved evidence is under
+`data/processed/fast/phase4/review_fixes/`:
+
+- `b2_full_default/review_clone_evidence.json`: execution/invariants PASS,
+  MICE / Keep / Standard, all 15 scientific tables EXACT_MATCH, 0 differences.
+- `b2_full_haswell/review_clone_evidence.json`: execution/invariants PASS,
+  unchanged selections, 536 reported scientific-field differences.
+- Both `review_clone_setup.json` files and three Phase 4 `run.json` files per clone:
+  actual NumPy/SciPy core names, source/configuration/dependency identities and
+  regenerated artifact evidence. Both libraries report Cooperlake in the default
+  run and Haswell in the forced run; library binaries and single-thread counts match.
+- `b2_full_comparison/{differences.csv,summary.json,evidence.json}`: the complete
+  row-level ledger and linked pair-execution evidence. Do not overwrite these reports.
+
+The 536 fields comprise imputation diagnostics **355**, folds **17**, selection
+**1**, summary **55**, outlier diagnostic prediction hashes **15**, DBSCAN eps
+**1**, Rule diagnostics **29**, and Levene diagnostics **63**. The KNN subset is
+KNN-5 **40** and KNN-10 **36**; it includes real metric changes, such as an income
+RMSE shift of **58.886670** and a loan-amount fold-SD relative change of **2.577%**.
+No claim that these are merely last-bit rounding is made.
+
+Seven scientific tables match exactly between profiles after excluding approved
+timing fields: outlier CV, Jaccard, Jaccard bounds, KS and selection; scaling CV
+and selection. All 45 validation class-prediction arrays and all nine detector flag
+sets match. KS/BH decisions remain **22/63**, Levene/BH **34/42**, and all **42** Rule
+choices are unchanged. Candidate eligibility and predictive rankings are unchanged.
+The MICE-versus-KNN-10 mean-NRMSE gap changes from **0.1260085401** to
+**0.1261003524**; treatment/scaler F1 selection margins are exact. Tiny unrounded
+Levene-statistic ordering changes among affine-equivalent scalers are disclosed
+and do not change significance or predictive selection.
+
+Regenerated profile-specific CSVs remain in each clone's
+`data/processed/full/phase4/generated_results/`. Their measured values and raw
+numerical verdicts remain distinct from immutable canonical `results/` references.
+Notebook 02's saved outputs and analytical values identify the canonical Cooperlake
+benchmark; a rerun prints the current profile's regenerated values and reports
+differences without replacing canonical references.
+
+No valid full experiments need to be rerun for this policy recording. The commands
+below are retained as reproduction instructions. Unrelated native Linux and
+whole-project runtime deferrals remain unchanged.
+
+### Student-run default and Haswell cold full verification
+
+Prerequisites: Git on PATH; the existing pinned `.venv` and its registered
+`python3` kernel; approved raw/prepared inputs in the main repository; all five
+provisional fix files present. The helper clones baseline `2f456a3`, overlays those
+five files and copies raw/prepared inputs, without copying Phase 4 artifacts.
+Use new clone names for a second cold run; preserve completed or failed evidence.
+
+Both full runs have already completed and their saved evidence is retained.
+For a future reproduction, use new clone names rather than replacing valid runs.
+This complete PowerShell block starts full notebooks **only when executed**. Each run uses a fresh Python/kernel process and
+its own artifacts and Jupyter/Matplotlib directories; process environment settings
+are restored afterwards. The pinned environment is shared, not modified.
+
+```powershell
+$repo = (git rev-parse --show-toplevel).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Run from inside the repository' }
+Set-Location $repo
+$python = (Resolve-Path '.\.venv\Scripts\python.exe').Path
+function Invoke-B2ColdRun {
+    param([string]$CloneName, [string]$Core)
+    $names = @('OPENBLAS_CORETYPE', 'PHASE4_EXPECTED_CORETYPE', 'PHASE4_FAST',
+        'PYTHONUTF8', 'PYTHONDONTWRITEBYTECODE', 'PYTHONPATH',
+        'OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS',
+        'BLIS_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS',
+        'IPYTHONDIR', 'JUPYTER_CONFIG_DIR', 'JUPYTER_RUNTIME_DIR', 'MPLCONFIGDIR')
+    $saved = @{}
+    foreach ($name in $names) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    }
+    try {
+        Set-Location $repo
+        [Environment]::SetEnvironmentVariable('PYTHONPATH', $null, 'Process')
+        if ($Core -eq 'default') {
+            [Environment]::SetEnvironmentVariable('OPENBLAS_CORETYPE', $null, 'Process')
+        } else {
+            $env:OPENBLAS_CORETYPE = $Core
+        }
+        $env:PHASE4_EXPECTED_CORETYPE = $Core
+        $env:PHASE4_FAST = '0'
+        $env:PYTHONUTF8 = '1'
+        $env:PYTHONDONTWRITEBYTECODE = '1'
+        foreach ($name in @('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS',
+            'BLIS_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS')) {
+            [Environment]::SetEnvironmentVariable($name, '1', 'Process')
+        }
+        & $python -B -u -X utf8 -c "import sys; from src.tabular import prepare_review_clone; prepare_review_clone(sys.argv[1])" $CloneName
+        if ($LASTEXITCODE -ne 0) { throw "Clone preparation failed: $CloneName" }
+        $clone = Join-Path $repo "data\processed\fast\phase4\review_fixes\$CloneName"
+        Set-Location $clone
+        if (Test-Path '.\data\processed\full\phase4') { throw 'Cold run requires absent full Phase 4' }
+        foreach ($name in @('IPYTHONDIR', 'JUPYTER_CONFIG_DIR', 'JUPYTER_RUNTIME_DIR', 'MPLCONFIGDIR')) {
+            $directory = Join-Path $clone $name.ToLowerInvariant()
+            New-Item -ItemType Directory -Force -Path $directory | Out-Null
+            [Environment]::SetEnvironmentVariable($name, $directory, 'Process')
+        }
+        & $python -B -u -X utf8 -c "import json; from src.tabular import blas_runtime; print(json.dumps(blas_runtime(), indent=2))"
+        if ($LASTEXITCODE -ne 0) { throw "Requested BLAS kernel not active: $Core" }
+        & $python -B -u -X utf8 -c "import asyncio; asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy()); from nbconvert.nbconvertapp import main; main()" --to notebook --execute --inplace book/02_preprocessing_tabular.ipynb --ExecutePreprocessor.kernel_name=python3 --ExecutePreprocessor.timeout=1800
+        if ($LASTEXITCODE -ne 0) { throw "Cold full notebook failed: $CloneName; preserve its evidence" }
+        & $python -B -u -X utf8 -c "from src.tabular import verify_review_clone; verify_review_clone()"
+        if ($LASTEXITCODE -ne 0) { throw "Regenerated evidence validation failed: $CloneName" }
+        Get-Content -Raw '.\review_clone_evidence.json'
+    } finally {
+        Set-Location $repo
+        foreach ($name in $names) {
+            [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')
+        }
+    }
+}
+Invoke-B2ColdRun -CloneName 'b2_full_default' -Core 'default'
+Invoke-B2ColdRun -CloneName 'b2_full_haswell' -Core 'Haswell'
+& $python -B -u -X utf8 -c "from src.tabular import compare_review_clones; compare_review_clones()"
+if ($LASTEXITCODE -ne 0) { throw 'Pair evidence validation failed' }
+```
+
+Success indicators: preparation prints `REVIEW_CLONE_READY`; actual kernels are
+printed for both NumPy and SciPy (Haswell must say Haswell for both); the notebook
+executes 16 cells in full mode; the checker prints `REGENERATED_EVIDENCE_VALID`
+and `COLD_CLONE_EXECUTION_PASS`. This means execution/integrity/invariants passed.
+`NUMERICAL_ACCEPTANCE=EXACT_MATCH` means exact science; `REVIEW_REQUIRED` means
+inspect the differences and obtain numerical-policy approval before acceptance.
+The pair checker prints `PAIR_EXECUTION_VALID` and its separate numerical verdict.
+
+Output paths under `data/processed/fast/phase4/review_fixes/`:
+
+- `b2_full_default/` and `b2_full_haswell/`: separate executed notebooks,
+  `review_clone_setup.json`, `review_clone_evidence.json`, three Phase 4 `run.json`
+  files, regenerated results and per-baseline numerical reports.
+- In each clone: `data/processed/full/phase4/generated_results/` contains the 15
+  actual regenerated CSVs; `data/processed/full/phase4/numerical_review/` contains
+  `differences.csv` and `summary.json` versus the immutable accepted baseline.
+- `b2_full_comparison/`: per-metric default-versus-Haswell `differences.csv`,
+  `summary.json` and linked `evidence.json`. Pair reports do not replace either
+  run's baseline comparison.
+
+Read completion evidence without fitting models:
+
+```powershell
+$repo = (git rev-parse --show-toplevel).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Run from inside the repository' }
+$base = Join-Path $repo 'data\processed\fast\phase4\review_fixes'
+foreach ($name in @('b2_full_default', 'b2_full_haswell')) {
+    $evidence = Get-Content -Raw (Join-Path $base "$name\review_clone_evidence.json") | ConvertFrom-Json
+    if ($evidence.execution_integrity -ne 'PASS' -or $evidence.scientific_invariants -ne 'PASS' -or
+        ($evidence.selection -join ',') -ne 'mice,Keep,Standard') {
+        throw "Invalid regenerated evidence: $name"
+    }
+    $evidence | ConvertTo-Json -Depth 12
+}
+Get-Content -Raw (Join-Path $base 'b2_full_comparison\summary.json')
+```
+
+Return both clone evidence JSON files, executed notebooks and the three numerical
+report directories. Retain the full clones for payload inspection. To demand
+exact scientific verification explicitly, run from the relevant clone with the
+same kernel environment: `python -B -X utf8 -c "from src.tabular import verify_review_clone; verify_review_clone(exact=True)"`. Any scientific difference
+then fails; reporting mode never quietly changes that exact contract.
+
+
+### Final notebook documentation fixes and pre-Phase-4B gate
+
+Section 4.4's complete "Measured treatment decision and limitations" analysis and
+table were restored from baseline `2f456a3`, Notebook 02 cell 29. Only its obsolete
+verification/reproduction subsection was excluded. All three mean F1-macro scores,
+the Keep-versus-Capping explanation, training removals/class counts, capped-cell
+counts and the mandatory Isolation Forest-versus-IQR confounding limitation remain.
+The baseline's 20.864-second invocation is explicitly historical; current saved
+outputs and execution metadata come from `b2_full_default`. Approved scientific
+Markdown and the profile-specific numerical acceptance policy are preserved.
+
+**Mandatory before Phase 4B:** resolve the Section 4.4 full-mode
+candidate-exclusion/schema conflict. Eligible candidate-specific failures can add
+status/reason columns to treatment CV and eligibility/exclusion columns to selection,
+while full-mode regenerated-result validation expects successful-run schemas.
+Reconcile these paths and verify non-default candidate exclusions before starting
+Phase 4B, preserving fatal safety/infrastructure contracts, strict integrity,
+immutable canonical CSVs and approved methods, parameters and selection rules.
+F3 is accepted within its tested scope; targeted eligible-failure fixtures do not
+prove full-mode treatment completion after a non-default exclusion. Exercise that
+branch in an isolated full-mode fixture with failure-aware schemas, terminal-fold
+accounting and fatal safety/infrastructure checks before closing the gate.
+This documentation-only pass does not fix that conflict. The successful full runs
+contained no exclusions, so their verified scientific results are unaffected.
+This required pre-Phase-4B task is separate from the approved Phase 7 deferrals for
+the unresolved KNN mechanism and comprehensive numerical error analysis.
+
+
+## Phase 4A final acceptance and closeout
+
+The student has confirmed Claude Code's final independent **ACCEPT** recommendation
+and officially accepted Phase 4A. This is the student-communicated review verdict;
+no separate final-review transcript is present among the supplied local artifacts,
+and no new independent review or experiment was performed during closeout.
+
+See [Phase4A_Consolidated_Implementation_and_Verification_Report.md](Phase4A_Consolidated_Implementation_and_Verification_Report.md)
+for the checkpoint history, measured results/runtimes, F1-F7 and B1/B2 resolutions,
+complete numerical disclosure, approved policy, consolidated Phase 7 backlog,
+V3.6 contract lessons, essential evidence inventory and exact non-destructive
+PowerShell backup commands. Final acceptance records are appended to
+`results/tabular_phase4_verification.csv`; earlier evidence remains intact.
+
+Acceptance axes remain separate: execution **PASS**, scientific-conclusion
+stability **APPROVED_PROFILE_SPECIFIC**, comprehensive cross-hardware numerical
+equivalence **NOT_CERTIFIED**. Canonical Cooperlake science is exact excluding
+only `compute_seconds` and `seconds`; Haswell and pair reports remain
+`REVIEW_REQUIRED` with 536 differences, including 76 KNN fields. All approved
+scientific conclusions, immutable accepted CSVs and Phase 7 deferrals remain.
+
+**OPEN_PRE_PHASE4B:** resolve and verify the Section 4.4 full-mode
+candidate-exclusion/schema conflict before beginning Phase 4B. This remains a
+mandatory gate, not a Phase 7 deferral and not a claim that Phase 4B is ready.
+No runtime source, notebook, scientific result or existing verification artifact
+is changed by this closeout. The original closeout authored only README, the verification CSV and one new
+consolidated Markdown report; the approved evidence-publication follow-up is recorded below. Existing accepted runtime
+and notebook changes from earlier review passes remain unstaged for student approval.
+
+
+## Tracked Phase 4A small verification evidence
+
+The student-approved publication directory is [`results/phase4a_evidence/`](results/phase4a_evidence/).
+It contains the Cooperlake/Haswell setup and saved-verification JSONs, the complete
+536-field comparison ledger, pair evidence/summary, and `manifest.json` provenance.
+The full original evidence remains unchanged under the ignored processed-data paths.
+No raw data, large caches or backup ZIPs are promoted into Git.
+
+| Publication file | Treatment |
+| --- | --- |
+| `results/phase4a_evidence/cooperlake/review_clone_setup.json` | Only `/runtime_python` sanitized |
+| `results/phase4a_evidence/cooperlake/review_clone_evidence.json` | Byte-identical copy |
+| `results/phase4a_evidence/haswell/review_clone_setup.json` | Only `/runtime_python` sanitized |
+| `results/phase4a_evidence/haswell/review_clone_evidence.json` | Byte-identical copy |
+| `results/phase4a_evidence/comparison/differences.csv` | Byte-identical copy |
+| `results/phase4a_evidence/comparison/summary.json` | Byte-identical copy |
+| `results/phase4a_evidence/comparison/evidence.json` | Byte-identical copy |
+| `results/phase4a_evidence/manifest.json` | Original/copied SHA-256, byte counts and explicit sanitization provenance |
+| `results/phase4a_evidence/.gitattributes` | LF checkout rules confined to evidence JSON/CSV files |
+
+Two setup-copy `/runtime_python` fields were explicitly sanitized to
+`<repo>/.venv/Scripts/python.exe`, removing absolute local interpreter paths.
+Every other decoded field and all other original bytes are unchanged. The other
+five evidence payloads are exact byte copies, including all 536 ledger records
+and 76 KNN-related fields. These setup copies are publication records, not runtime
+setup replacements. The manifest records original/copied checksums and the exact
+sanitization operation; no credentials or other user/host paths were found in the
+selected evidence. The numerical policy, `NOT_CERTIFIED` status and
+`OPEN_PRE_PHASE4B` gate remain unchanged.
+
+The consolidated report contains the updated provenance and exact backup script.
+Its backup already includes `results/`, so tracked copies and unchanged originals
+are archived together. Git staging remains a student action; no commit or push
+was performed for this publication pass.
+
+The evidence-directory `.gitattributes` preserves existing LF bytes for these
+JSON/CSV records on future checkout despite `core.autocrlf=true`. It changes no
+runtime settings, repository-wide policy or scientific payload bytes.
+
+
+## Remaining documentation-only Phase 4A closeout corrections
+
+All **87 Text Pipeline research decisions are approved** by the student. Conditional
+implementation and resource-verification gates remain pending: applicable instructor/
+library permissions, runtime/memory/CPU-GPU feasibility and implementation prerequisites.
+Research approval does not certify those checks or authorize later-phase execution.
+
+The [consolidated Phase 7 register](Phase4A_Consolidated_Implementation_and_Verification_Report.md#10-consolidated-phase-7-register)
+retains earlier deferrals and now explicitly includes non-OpenBLAS compatibility,
+overly broad `ValueError` handling, duplicate verification check names, manual
+verification records without executable generators, hard-coded review helpers and
+baseline references, publication under immutable accepted results, and supplementary
+probability differences. These are deferred audits, not implemented fixes.
+The F3 treatment exclusion/schema gate remains **OPEN_PRE_PHASE4B**, separate from
+Phase 7. All scientific values, selections and approved numerical policies remain.
+
+The student completed the corrected backup with **ARCHIVE_VERIFIED**, **3,023
+payloads and 3,024 ZIP entries** at `data/processed/a_566534c0/Phase4A_evidence.zip`.
+Keep this archive and the original failed backup unchanged. Preserve updated docs
+in a small separately hashed addendum beside it; no full backup or experiment rerun
+is needed. Public commands resolve the repository root with Git; optional private
+source locations are environment-variable inputs in report Section 13.
+
+No standalone final independent ACCEPT transcript was found among supplied local
+Phase 4A artifacts. The student-confirmed verdict remains authoritative. Preserve
+an actual transcript unchanged with provenance/SHA-256 if supplied later; do not
+fabricate one. The nine existing publication evidence/control files are unchanged.
