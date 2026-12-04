@@ -6,20 +6,21 @@ Repository cá nhân: <https://github.com/DRAGON-1312/24127442>
 
 GitHub Pages: <https://dragon-1312.github.io/24127442/>
 
-Phase 1 has published the index. The current specification is **Design V3.5**.
+Phase 1 has published the index. The authoritative implementation specification is **Design V3.6**, officially approved and frozen.
 Phase 2 is accepted, with approved G2 decisions, preparation and split/CV manifests.
 **Phase 3 (Tabular EDA) is accepted and committed** at
 `938d79c3bee118d59ce3921187c85fd5b1bda99e`.
 **Phase 4A Sections 4.3-4.5 are officially accepted**, following Claude Code's
 final independent **ACCEPT** recommendation as communicated by the student.
 Checkpoint commits are `6d3e3b8` (4A.1), `038d144` (4A.2) and `2f456a3` (4A.3).
-The accepted review fixes remain in the working tree pending the student's Git
-approval. MICE, Keep and Standard remain selected. Cooperlake is the canonical
+Phase 4A closeout is committed at `57cc48b`; push and CI completion are
+confirmed by the student. V3.6's older pending-closeout status is historical. MICE, Keep and Standard remain selected. Cooperlake is the canonical
 exact scientific reference; tested Haswell execution and scientific-conclusion
 stability are accepted under the approved profile-specific policy. Comprehensive
 cross-hardware numerical equivalence remains **NOT_CERTIFIED**; all 536 differences,
 including 76 KNN-related fields, remain disclosed. The Section 4.4 candidate-
-exclusion/schema task remains **OPEN_PRE_PHASE4B**. Section 4.6 onward is not implemented.
+exclusion/schema gate **G-01 / OPEN_PRE_PHASE4B is RESOLVED** by the isolated
+verification documented below. Section 4.6 onward is not implemented or authorized here.
 
 ## Dữ liệu và phạm vi
 
@@ -593,7 +594,7 @@ is validated and loaded without rewriting accepted experiment artifacts.
 Native Linux numerical checks remain deferred to Phase 7 as previously recorded.
 Checkpoint 4A.2 is accepted at `038d144`; Section 4.5 was subsequently accepted
 at `2f456a3`. These are historical checkpoint records. Phase 4B remains unimplemented,
-and the mandatory Section 4.4 schema task remains `OPEN_PRE_PHASE4B`.
+and the former Section 4.4 `OPEN_PRE_PHASE4B` task is resolved by G-01 below.
 
 
 ## Checkpoint 4A.3 - Scaling (Section 4.5)
@@ -700,7 +701,7 @@ completed valid entries remain reusable. Do not delete accepted caches.
 
 Phase 4A is officially accepted within the approved profile-specific scope.
 Native Linux numerical checks and whole-project runtime remain deferred to Phase 7.
-The Section 4.4 candidate-exclusion/schema conflict remains `OPEN_PRE_PHASE4B`;
+The Section 4.4 candidate-exclusion/schema conflict (`OPEN_PRE_PHASE4B`) is resolved by G-01 below;
 Section 4.6+ is unimplemented. No commit, push or publication is authorized here.
 
 
@@ -715,8 +716,8 @@ result CSVs retain their original bytes and timings.
 
 F3: targeted fixtures verify eligible estimator-specific candidate exclusions,
 all five terminal fold records and stopping when the default candidate fails.
-The full-mode Section 4.4 exclusion/schema branch remains `OPEN_PRE_PHASE4B`;
-accepted no-exclusion full runs do not verify that branch end to end. Leakage,
+The original no-exclusion full runs did not verify the Section 4.4 failure branch.
+G-01 now verifies it end to end in an isolated full-mode fixture. Leakage,
 alignment, schema, integrity and infrastructure failures stop execution. F4 repairs mathematical text. F5-F6 add measured violin, KS/BH
 and Jaccard interpretation. F7 updates the design and implementation status.
 MICE, Keep and Standard, all parameters, data values, manifests and selection
@@ -985,18 +986,16 @@ The baseline's 20.864-second invocation is explicitly historical; current saved
 outputs and execution metadata come from `b2_full_default`. Approved scientific
 Markdown and the profile-specific numerical acceptance policy are preserved.
 
-**Mandatory before Phase 4B:** resolve the Section 4.4 full-mode
-candidate-exclusion/schema conflict. Eligible candidate-specific failures can add
+**Historical pre-G-01 limitation (now resolved; see G-01 below):** the Section 4.4 full-mode
+candidate-exclusion/schema conflict. Eligible candidate-specific failures added
 status/reason columns to treatment CV and eligibility/exclusion columns to selection,
-while full-mode regenerated-result validation expects successful-run schemas.
-Reconcile these paths and verify non-default candidate exclusions before starting
-Phase 4B, preserving fatal safety/infrastructure contracts, strict integrity,
+while full-mode regenerated-result validation expected successful-run schemas.
+G-01 reconciles these paths and verifies non-default exclusions, preserving
+fatal safety/infrastructure contracts, strict integrity,
 immutable canonical CSVs and approved methods, parameters and selection rules.
-F3 is accepted within its tested scope; targeted eligible-failure fixtures do not
-prove full-mode treatment completion after a non-default exclusion. Exercise that
-branch in an isolated full-mode fixture with failure-aware schemas, terminal-fold
-accounting and fatal safety/infrastructure checks before closing the gate.
-This documentation-only pass does not fix that conflict. The successful full runs
+F3 was accepted within its original tested scope. The G-01 implementation below
+adds the previously missing full-mode failure-aware export/evidence validation,
+terminal-fold accounting and fatal-contract regression checks. The accepted full runs
 contained no exclusions, so their verified scientific results are unaffected.
 This required pre-Phase-4B task is separate from the approved Phase 7 deferrals for
 the unresolved KNN mechanism and comprehensive numerical error analysis.
@@ -1023,13 +1022,14 @@ only `compute_seconds` and `seconds`; Haswell and pair reports remain
 `REVIEW_REQUIRED` with 536 differences, including 76 KNN fields. All approved
 scientific conclusions, immutable accepted CSVs and Phase 7 deferrals remain.
 
-**OPEN_PRE_PHASE4B:** resolve and verify the Section 4.4 full-mode
-candidate-exclusion/schema conflict before beginning Phase 4B. This remains a
-mandatory gate, not a Phase 7 deferral and not a claim that Phase 4B is ready.
-No runtime source, notebook, scientific result or existing verification artifact
-is changed by this closeout. The original closeout authored only README, the verification CSV and one new
+**G-01 / OPEN_PRE_PHASE4B: RESOLVED.** The isolated full-mode exclusion branch
+is now verified. This supersedes the historical open-gate status and does not
+implement or authorize Section 4.6 or later sections.
+The original documentation-only closeout changed no runtime source, notebook,
+scientific result or existing verification artifact; G-01 is a subsequent scoped fix. The original closeout authored only README, the verification CSV and one new
 consolidated Markdown report; the approved evidence-publication follow-up is recorded below. Existing accepted runtime
-and notebook changes from earlier review passes remain unstaged for student approval.
+and notebook changes from earlier review passes were committed in Phase 4A closeout.
+The subsequent G-01 changes alone await student review and Git action.
 
 
 ## Tracked Phase 4A small verification evidence
@@ -1060,7 +1060,7 @@ and 76 KNN-related fields. These setup copies are publication records, not runti
 setup replacements. The manifest records original/copied checksums and the exact
 sanitization operation; no credentials or other user/host paths were found in the
 selected evidence. The numerical policy, `NOT_CERTIFIED` status and
-`OPEN_PRE_PHASE4B` gate remain unchanged.
+original publication evidence remain unchanged; G-01 closes the separate gate below.
 
 The consolidated report contains the updated provenance and exact backup script.
 Its backup already includes `results/`, so tracked copies and unchanged originals
@@ -1085,8 +1085,8 @@ overly broad `ValueError` handling, duplicate verification check names, manual
 verification records without executable generators, hard-coded review helpers and
 baseline references, publication under immutable accepted results, and supplementary
 probability differences. These are deferred audits, not implemented fixes.
-The F3 treatment exclusion/schema gate remains **OPEN_PRE_PHASE4B**, separate from
-Phase 7. All scientific values, selections and approved numerical policies remain.
+The former F3 treatment exclusion/schema gate **OPEN_PRE_PHASE4B** is resolved
+by G-01 below; every Phase 7 deferral remains deferred. All scientific values, selections and approved numerical policies remain.
 
 The student completed the corrected backup with **ARCHIVE_VERIFIED**, **3,023
 payloads and 3,024 ZIP entries** at `data/processed/a_566534c0/Phase4A_evidence.zip`.
@@ -1099,3 +1099,79 @@ No standalone final independent ACCEPT transcript was found among supplied local
 Phase 4A artifacts. The student-confirmed verdict remains authoritative. Preserve
 an actual transcript unchanged with provenance/SHA-256 if supplied later; do not
 fabricate one. The nine existing publication evidence/control files are unchanged.
+
+
+## G-01 - OPEN_PRE_PHASE4B resolved under frozen V3.6
+
+**Verdict: PASS / RESOLVED.** This resolves only the mandatory Section 4.4 gate.
+Section 4.6 and later sections remain unimplemented. V3.6 is the authoritative
+implementation design; legacy Phase 4A configuration version labels and canonical
+CSV contracts remain historical scientific provenance, not new experiment settings.
+
+The root cause had two parts: full-mode CSV validation only recognized successful
+schemas, and regenerated-evidence validation assumed that every fold produced a
+successful cache/prediction trace. A legitimate P8 exclusion therefore failed
+publication or evidence reconstruction even though candidate selection excluded it.
+
+The fix preserves the exact successful schemas and adds only these explicit
+failure-aware variants for regenerated evidence:
+
+- Treatment CV: successful scientific columns plus `status`, `reason`.
+- Treatment selection: successful scientific columns plus `eligible`, `exclusion_reason`.
+- Failed folds: per-identity JSON terminal records under the isolated outlier
+  `failures/` directory; `run.json` records their SHA-256. These records are never
+  reused as successful caches. Diagnostics retain every treatment/fold outcome.
+
+`candidate_fold_summary` is the shared P8 contract available for Sections 4.6-4.8:
+every required candidate has exactly five distinct terminal folds; valid scores
+are finite and within [0,1]; invalid folds have no score and a nonempty reason.
+One invalid fold excludes the entire candidate and its mean/std remain undefined.
+Default failure stops selection. Unknown, pending, duplicate or missing outcomes
+stop execution. `select_treatment` keeps the unrounded inclusive absolute 0.005
+rule and approved simplicity order. Selection exports and scientific identities
+are checked against the complete CV table; failure fields are not ignored.
+
+SafetyContractViolation and infrastructure exceptions still propagate. Successful
+cache payload/trace SHA-256, dependencies, fold identities and row alignment remain
+strict. Regenerated evidence independently checks successful predictions and hashed
+failure records. Exact verification and immutable canonical `results/` retain their
+original schemas/hashes; failure-aware regenerated tables cannot replace them.
+Difference reporting discloses exclusion fields as REVIEW_REQUIRED with no tolerance.
+The Cooperlake/Haswell acceptance policy, all 536 differences and all Phase 7
+limitations are unchanged; this gate fix certifies no new numerical profile.
+
+Targeted evidence: `data/processed/fast/phase4/review_fixes/g01_1796402594274562800/checks.json`
+and `g01_targeted_20261204T164312.log` in the same review_fixes directory.
+The reproducible verifier appends uniquely named `G01_` records to
+`results/tabular_phase4_verification.csv` and writes a new isolated fixture tree:
+
+```powershell
+# Targeted fixtures only; this does not rerun accepted Phase 4A full experiments.
+& .\.venv\Scripts\python.exe -B -u -X utf8 -c "from src.tabular import run_g01_verification; run_g01_verification()"
+if ($LASTEXITCODE -ne 0) { throw 'G-01 targeted verification failed' }
+```
+
+The 200-row stratified fixture injects only population/prerequisite providers;
+scientific methods and hyperparameters are unchanged. It runs the real full-mode
+Section 4.4 runner, CSV writer, identity checker and regenerated treatment-evidence
+validator with one eligible Capping failure at fold 2. All 15 terminal outcomes
+are retained; Capping cannot be selected or averaged over surviving folds. These
+fixture selections are test outputs, not new full scientific conclusions.
+Failed-default, non-default safety and OOM injections, incomplete terminal folds,
+malformed schemas and failed-record/dependency corruption stop execution without
+publishing a new official selection. The successful branch retains legacy schemas:
+24/24 actual cache hits, 23/24 after one corrupted cache is selectively recovered,
+and exact scientific repeat. A cold smoke run has 0/24 hits in separate paths and
+never marks an official selection. Boundary/nextafter tests verify the unrounded
+0.005 rule; parameterized encoder/selector/sampler outcome fixtures exercise reuse.
+All 15 canonical scientific tables and protected artifacts pass preservation checks.
+No accepted Phase 4A full experiment needs rerunning to close this control-flow gate.
+
+A read-only regression using the saved Cooperlake/Haswell generated CSVs reproduces
+the original 536-field difference ledger byte-for-byte (SHA-256
+`4071af329e09b1494b899607f02bae38051d33d2f3e34a6d8f9ade5dea5ec505`).
+`legacy_policy_schema_adversarial.json` beside `checks.json` records that regression
+and rejection of unapproved fields, invalid scored outcomes, forged selection/
+eligibility and altered tolerance. No fitted experiment was run for this comparison.
+The consolidated Phase 4A report and existing backups remain historical closeout
+artifacts unchanged; this README and new verification rows record the later gate fix.

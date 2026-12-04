@@ -139,6 +139,8 @@ def write_csv(path, frame):
             return
         if path.parent.resolve() == generated_results_dir().resolve():
             validate_scientific_frame(path.name, frame, exact=False)
+            if path.name == "tabular_outlier_selection.csv":
+                verify_treatment_result_pair(path.parent, frame)
     payload = frame.to_csv(index=False, lineterminator="\n").encode()
     if not path.exists() or path.read_bytes() != payload:
         atomic_bytes(path, payload)
@@ -152,7 +154,30 @@ def validate_scientific_frame(name, frame, exact=False):
     """Shared writer/identity policy: strict schema; no implicit tolerance."""
     require(name in config.PHASE4_SCIENTIFIC_RESULTS, "Unknown scientific result: " + name)
     columns = [c for c in frame if c not in config.PHASE4_TIMING_FIELDS]
-    require(columns == config.PHASE4_SCIENTIFIC_RESULTS[name]["columns"], "Scientific schema changed: " + name)
+    expected = config.PHASE4_SCIENTIFIC_RESULTS[name]["columns"]
+    extension = {"tabular_outlier_cv.csv": ["status", "reason"],
+                 "tabular_outlier_selection.csv": ["eligible", "exclusion_reason"]}.get(name)
+    # Failure-aware schemas are explicit regenerated evidence, never a relaxed
+    # interpretation of an immutable canonical reference.
+    extended = not exact and extension is not None and columns == expected + extension
+    require(columns == expected or extended, "Scientific schema changed: " + name)
+    if name == "tabular_outlier_cv.csv":
+        summary = candidate_fold_summary(frame, "treatment", config.PHASE4_TREATMENTS, "Keep")
+        require(extended == (not summary.eligible.all()), "Treatment CV failure schema/outcomes mismatch")
+    elif name == "tabular_outlier_selection.csv":
+        require(frame.treatment.tolist() == list(config.PHASE4_TREATMENTS), "Treatment selection order/completeness")
+        eligible = frame.eligible if extended else pd.Series(True, index=frame.index)
+        reasons = frame.exclusion_reason.fillna("") if extended else pd.Series("", index=frame.index)
+        require(eligible.isin([True, False]).all() and (not extended or not eligible.all()), "Selection eligibility schema")
+        require(all((np.isfinite(m) and 0 <= m <= 1 and np.isfinite(s) and s >= 0 and reason == "") if ok else
+                    (pd.isna(m) and pd.isna(s) and isinstance(reason, str) and bool(reason.strip()))
+                    for m, s, ok, reason in zip(frame.mean_f1_macro, frame.std_f1_macro, eligible, reasons)),
+                "Selection exclusion/score contract")
+        summary = pd.DataFrame({"candidate": frame.treatment, "mean": frame.mean_f1_macro,
+                                "std": frame.std_f1_macro, "eligible": eligible, "reason": reasons})
+        require(frame.FAST.isin([True, False]).all() and frame.FAST.nunique() == 1, "Selection mode")
+        require(scientific_digest(frame) == scientific_digest(treatment_selection_from_summary(summary, bool(frame.FAST.iloc[0]))),
+                "Treatment selection arithmetic/flags")
     if exact:
         require(scientific_digest(frame) == config.PHASE4_SCIENTIFIC_RESULTS[name]["sha256"],
                 "Exact scientific verification differs: " + name)
@@ -195,8 +220,11 @@ def scientific_result_identity(path, exact=False):
     """
     path = Path(path)
     frame = pd.read_csv(path, float_precision="round_trip")
-    return validate_scientific_frame(path.name, frame,
-                                    exact=exact or path.parent.resolve() == config.RESULTS_DIR.resolve())
+    canonical = exact or path.parent.resolve() == config.RESULTS_DIR.resolve()
+    identity = validate_scientific_frame(path.name, frame, exact=canonical)
+    if not canonical and path.name == "tabular_outlier_selection.csv":
+        verify_treatment_result_pair(path.parent, frame)
+    return identity
 
 
 def verify_exact_scientific_results(directory=None, reference=None):
@@ -230,14 +258,18 @@ def numerical_difference_report(directory=None, reference=None, output=None):
         baseline = pd.read_csv(reference / name, float_precision="round_trip")
         validate_scientific_frame(name, actual)
         validate_scientific_frame(name, baseline, exact=reference.resolve() == config.RESULTS_DIR.resolve())
-        require(actual.columns.tolist() == baseline.columns.tolist() and len(actual) == len(baseline),
+        failure_schema = name in ("tabular_outlier_cv.csv", "tabular_outlier_selection.csv")
+        require((actual.columns.tolist() == baseline.columns.tolist() or failure_schema) and len(actual) == len(baseline),
                 "Scientific table shape changed: " + name)
+        if name == "tabular_outlier_selection.csv":
+            verify_treatment_result_pair(directory, actual)
         keys = [c for c in ("method", "treatment", "scaler", "detector", "fold", "feature", "branch", "item") if c in actual]
         for i in range(len(actual)):
-            for column in actual:
+            for column in dict.fromkeys([*baseline.columns, *actual.columns]):
                 if column in config.PHASE4_TIMING_FIELDS:
                     continue
-                a, b = actual.iloc[i][column], baseline.iloc[i][column]
+                a = actual.iloc[i][column] if column in actual else np.nan
+                b = baseline.iloc[i][column] if column in baseline else np.nan
                 # Use the same canonical semantics as exact scientific identity,
                 # including missing values and embedded JSON key order.
                 if scientific_digest(pd.DataFrame({column: [a]})) == scientific_digest(pd.DataFrame({column: [b]})):
@@ -1329,20 +1361,49 @@ def candidate_predictions(pipeline, train, labels, validation):
     return prediction, probability
 
 
-def select_treatment(cv, fast=False):
-    require(set(cv.treatment) == set(config.PHASE4_TREATMENTS), "Incomplete treatments")
-    scores = {}
-    for name in config.PHASE4_TREATMENTS:
-        rows = cv.loc[cv.treatment.eq(name)]
-        require(len(rows) == 5 and set(rows.fold) == set(range(1, 6)), "Incomplete five-fold treatment")
-        valid = np.isfinite(rows.f1_macro).all() and ("status" not in rows or rows.status.fillna("valid").eq("valid").all())
-        scores[name] = float(np.mean(rows.f1_macro.to_numpy(dtype=np.float64))) if valid else np.nan
+def candidate_fold_summary(cv, candidate_column, candidates, default):
+    """P8 terminal-outcome contract, reusable by Sections 4.6-4.8.
+
+    Legacy successful tables omit status/reason. Failure-aware tables require
+    both, explicit valid/invalid outcomes and reasons, for every candidate/fold.
+    One invalid fold excludes the entire candidate; surviving folds never average.
+    """
+    require({candidate_column, "fold", "f1_macro"}.issubset(cv), "Missing candidate outcome columns")
+    require(set(cv[candidate_column]) == set(candidates) and default in candidates, "Incomplete candidates")
+    require(("status" in cv) == ("reason" in cv), "Paired status/reason required")
+    records = []
+    for name in candidates:
+        rows = cv.loc[cv[candidate_column].eq(name)]
+        require(len(rows) == 5 and set(rows.fold) == set(range(1, 6)), "Incomplete five-fold candidate")
+        status = rows.status if "status" in cv else pd.Series("valid", index=rows.index)
+        reasons = rows.reason.fillna("") if "reason" in cv else pd.Series("", index=rows.index)
+        require(status.isin(["valid", "invalid"]).all(), "Nonterminal/unknown candidate outcome")
+        valid = status.eq("valid")
+        require(np.isfinite(rows.loc[valid, "f1_macro"]).all() and rows.loc[valid, "f1_macro"].between(0, 1).all(), "Valid fold score domain")
+        require(rows.loc[~valid, "f1_macro"].isna().all(), "Invalid fold must have no score")
+        require(reasons.loc[valid].eq("").all() and reasons.loc[~valid].map(lambda s: isinstance(s, str) and bool(s.strip())).all(),
+                "Candidate outcome reason contract")
+        eligible = bool(valid.all())
+        records.append({"candidate": name, "eligible": eligible,
+                        "mean": float(np.mean(rows.f1_macro.to_numpy(dtype=np.float64))) if eligible else np.nan,
+                        "std": float(rows.f1_macro.std(ddof=1)) if eligible else np.nan,
+                        "reason": "; ".join(reasons.loc[~valid].unique())})
+    summary = pd.DataFrame(records)
+    require(summary.set_index("candidate").loc[default, "eligible"], "Default candidate invalid; stop")
+    return summary
+
+
+def treatment_selection_from_summary(summary, fast=False):
+    require(type(fast) is bool, "FAST must be bool")
+    require(summary.candidate.tolist() == list(config.PHASE4_TREATMENTS), "Treatment summary completeness")
+    require(summary.set_index("candidate").loc["Keep", "eligible"], "Default Keep candidate invalid; stop")
+    scores = dict(zip(summary.candidate, summary["mean"]))
     require(np.isfinite(scores["Keep"]), "Default Keep candidate invalid; stop")
     maximum = max(value for value in scores.values() if np.isfinite(value))
     eligible = [name for name in config.PHASE4_TREATMENTS if np.isfinite(scores[name]) and scores[name] >= maximum - .005]
     chosen = eligible[0]
     result = pd.DataFrame([{"treatment": name, "mean_f1_macro": scores[name],
-                          "std_f1_macro": float(cv.loc[cv.treatment.eq(name), "f1_macro"].std(ddof=1)) if np.isfinite(scores[name]) else np.nan,
+                          "std_f1_macro": float(summary.set_index("candidate").loc[name, "std"]),
                           "maximum_mean": maximum, "gap_to_maximum": maximum - scores[name],
                           "tolerance": .005, "within_tolerance": name in eligible,
                           "selected": name == chosen and not fast, "provisional_choice": name == chosen,
@@ -1351,9 +1412,94 @@ def select_treatment(cv, fast=False):
                          for name in config.PHASE4_TREATMENTS])
     if any(not np.isfinite(v) for v in scores.values()):
         result["eligible"] = result.treatment.map(lambda name: np.isfinite(scores[name]))
-        result["exclusion_reason"] = ["; ".join(cv.loc[cv.treatment.eq(name), "reason"].dropna().astype(str).unique())
-                                      if not np.isfinite(scores[name]) else "" for name in result.treatment]
+        result["exclusion_reason"] = summary.reason.tolist()
     return result
+
+
+def select_treatment(cv, fast=False):
+    return treatment_selection_from_summary(candidate_fold_summary(cv, "treatment", config.PHASE4_TREATMENTS, "Keep"), fast)
+
+
+def treatment_cv_frame(records):
+    frame = pd.DataFrame(records)
+    if "status" in frame:
+        frame["status"] = frame.status.fillna("valid")
+        frame["reason"] = frame.reason.fillna("")
+        columns = list(config.PHASE4_SCIENTIFIC_RESULTS["tabular_outlier_cv.csv"]["columns"])
+        columns.insert(columns.index("warning_count"), "compute_seconds")
+        frame = frame.reindex(columns=columns + ["status", "reason"])
+    return frame
+
+
+def verify_treatment_result_pair(directory, selection):
+    cv = pd.read_csv(Path(directory) / "tabular_outlier_cv.csv", float_precision="round_trip")
+    validate_scientific_frame("tabular_outlier_cv.csv", cv)
+    expected = select_treatment(cv, bool(selection.FAST.iloc[0]))
+    require(scientific_digest(selection) == scientific_digest(expected), "Selection differs from complete treatment outcomes")
+
+
+def verify_treatment_evidence(base, run, development, folds):
+    """Reconstruct successful caches AND hashed P8 terminal-failure records."""
+    base = Path(base)
+    attempts = [a for a in run["attempts"] if a["branch"] == "treatment_cv"]
+    require([a["item"] for a in attempts] == [f"{m}/{f}" for m in config.PHASE4_TREATMENTS for f in range(1, 6)],
+            "Incomplete/duplicate treatment terminal attempts")
+    records, diagnostics = [], []
+    for attempt in attempts:
+        name, fold = attempt["item"].split("/"); fold = int(fold)
+        ids, train_ids = development.index[folds.eq(fold)], development.index[folds.ne(fold)]
+        invalid = attempt.get("status") == "invalid"
+        require(attempt.get("status", "valid") in ("valid", "invalid"), "Nonterminal treatment attempt")
+        path = base / ("failures" if invalid else "cv") / (attempt["key"] + (".json" if invalid else ".meta.json"))
+        if invalid:
+            require(attempt["cache_hit"] is False and sha256_file(path) == attempt["failure_sha256"], "Failure record integrity")
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        identity = meta["identity"]
+        require(fingerprint(identity) == attempt["key"] and all(identity.get(k) == v for k, v in run["identity"].items()), "Treatment/run dependency linkage")
+        require(identity["branch"] == "treatment_cv" and identity["treatment"] == name and identity["fold"] == fold and
+                identity["train_ids"] == fingerprint(train_ids.tolist()) and identity["validation_ids"] == fingerprint(ids.tolist()),
+                "Treatment fold identity")
+        if invalid:
+            record = meta["record"]
+            require(set(meta) == {"identity", "record"} and set(record) ==
+                    {"treatment", "fold", "f1_macro", "status", "reason", "train_rows", "validation_rows", "compute_seconds"},
+                    "Terminal failure schema")
+            require(record["treatment"] == name and record["fold"] == fold and record["status"] == "invalid" and
+                    record["f1_macro"] is None and record["reason"] == attempt["reason"] and
+                    isinstance(record["reason"], str) and bool(record["reason"].strip()) and
+                    record["train_rows"] == len(train_ids) and record["validation_rows"] == len(ids) and
+                    np.isfinite(record["compute_seconds"]) and record["compute_seconds"] >= 0, "Terminal failure outcome")
+            diagnostics.append({"branch": "treatment_cv", "item": attempt["item"], "seconds": record["compute_seconds"],
+                                "warnings": "[]", "details": json.dumps({"status": "invalid", "reason": record["reason"],
+                                "failure_sha256": attempt["failure_sha256"]}, sort_keys=True)})
+        else:
+            cached = outlier_cache_read(base / "cv", identity, meta["columns"], 1)
+            require(cached is not None, "Invalid regenerated treatment cache")
+            table, detail = cached
+            schema = list(config.PHASE4_SCIENTIFIC_RESULTS["tabular_outlier_cv.csv"]["columns"])
+            schema.insert(schema.index("warning_count"), "compute_seconds")
+            require(table.columns.tolist() == schema, "Treatment cache schema")
+            record = table.iloc[0].to_dict()
+            require(record["train_rows"] == len(train_ids) and record["validation_rows"] == len(ids), "Treatment row counts")
+            trace = pd.read_csv(base / "predictions" / (attempt["key"] + ".csv"), float_precision="round_trip")
+            require(trace.columns.tolist() == ["row_id", "truth", "prediction", "probability"] and
+                    trace.row_id.tolist() == ids.tolist() and np.array_equal(trace.truth, development.loc[ids, config.CREDIT_TARGET]),
+                    "Treatment prediction alignment")
+            require(trace.prediction.isin([0, 1]).all() and np.isfinite(trace.probability).all() and trace.probability.between(0, 1).all(), "Treatment finite predictions")
+            f1s = []
+            for label in (0, 1):
+                tp = ((trace.truth == label) & (trace.prediction == label)).sum()
+                fp = ((trace.truth != label) & (trace.prediction == label)).sum()
+                fn = ((trace.truth == label) & (trace.prediction != label)).sum()
+                f1s.append(2 * tp / (2 * tp + fp + fn))
+            # Existing independent arithmetic check, not a hardware tolerance.
+            require(abs(float(np.mean(f1s)) - record["f1_macro"]) < 1e-15, "Treatment confusion arithmetic")
+            diagnostics.append({"branch": "treatment_cv", "item": attempt["item"], "seconds": record["compute_seconds"],
+                                "warnings": record["warnings"], "details": json.dumps(detail, sort_keys=True)})
+        records.append(record)
+    cv = treatment_cv_frame(records)
+    validate_scientific_frame("tabular_outlier_cv.csv", cv)
+    return cv, diagnostics
 
 
 def outlier_cache_read(base, identity, schema, rows):
@@ -1592,10 +1738,18 @@ def run_outlier_review(fast=None, use_cache=True):
                     if not np.isfinite(score):
                         raise CandidateFailure("Nonfinite F1")
                 except CandidateFailure as error:
-                    cv_records.append({"treatment": treatment, "fold": fold, "f1_macro": np.nan,
-                        "status": "invalid", "reason": str(error), "compute_seconds": time.perf_counter() - t})
+                    record = {"treatment": treatment, "fold": fold, "f1_macro": None,
+                        "status": "invalid", "reason": str(error), "train_rows": len(train),
+                        "validation_rows": len(validation), "compute_seconds": time.perf_counter() - t}
+                    cv_records.append(record)
+                    failure_path = base / "failures" / (fingerprint(item) + ".json")
+                    write_json(failure_path, {"identity": item, "record": record})
                     attempts.append({"branch": "treatment_cv", "item": f"{treatment}/{fold}",
-                                     "cache_hit": False, "key": fingerprint(item), "status": "invalid", "reason": str(error)})
+                                     "cache_hit": False, "key": fingerprint(item), "status": "invalid", "reason": str(error),
+                                     "failure_sha256": sha256_file(failure_path)})
+                    diagnostics.append({"branch": "treatment_cv", "item": f"{treatment}/{fold}", "seconds": record["compute_seconds"],
+                                        "warnings": "[]", "details": json.dumps({"status": "invalid", "reason": str(error),
+                                        "failure_sha256": sha256_file(failure_path)}, sort_keys=True)})
                     print(f"INVALID {treatment}/{fold}: {error}; no cache written", flush=True)
                     continue
                 corr, imp = pipeline.named_steps["correlation"], pipeline.named_steps["imputer"]
@@ -1630,7 +1784,7 @@ def run_outlier_review(fast=None, use_cache=True):
                                 "warnings": record["warnings"], "details": json.dumps(detail, sort_keys=True)})
             attempts.append({"branch": "treatment_cv", "item": f"{treatment}/{fold}", "cache_hit": bool(cached), "key": fingerprint(item)})
             print(f"{'SMOKE' if fast else 'FULL'} {treatment}/{fold}: F1={record['f1_macro']:.12g}, removed={record['removed_rows']}, cache={bool(cached)}", flush=True)
-    cv = pd.DataFrame(cv_records)
+    cv = treatment_cv_frame(cv_records)
     selection = select_treatment(cv, fast)
     tables = {"rates": pd.DataFrame(rates), "jaccard": jaccard.rename_axis("detector").reset_index(),
               "jaccard_bounds": bounds.rename_axis("detector").reset_index(), "ks": ks, "cv": cv,
@@ -2821,36 +2975,26 @@ def verify_regenerated_evidence(fast=False):
                                            "rows_in_duplicate_groups": int(C.duplicated(keep=False).sum()), "unique_points": len(C.drop_duplicates())})}]
     require(len(runs["outlier"]["attempts"]) == 24, "All detector/treatment configurations")
     for a in runs["outlier"]["attempts"]:
-        (table, detail), meta = cached("outlier", "descriptive" if a["branch"] == "description" else "cv", a)
+        if a["branch"] != "description":
+            continue
+        (table, detail), meta = cached("outlier", "descriptive", a)
         if a["branch"] == "description":
             require(table.row_id.tolist() == C.index.tolist(), "Detector ID alignment")
             flags[a["item"]] = table.outlier.to_numpy(dtype=bool)
             rates.append({"detector": a["item"], "rows": len(C), "outliers": int(table.outlier.sum()), "rate": float(table.outlier.mean()),
                           "compute_seconds": detail["seconds"], "warning_count": len(detail["warnings"]), "eps": detail["eps"]})
             diagnostics.append({"branch": "description", "item": a["item"], "seconds": detail["seconds"], "warnings": json.dumps(detail["warnings"]), "details": json.dumps(meta["identity"]["parameters"])})
-        else:
-            row = table.iloc[0]; treatment_records.append(row.to_dict())
-            trace = pd.read_csv(out / "predictions" / (a["key"] + ".csv"), float_precision="round_trip")
-            ids = development.index[folds.eq(row.fold)]
-            require(trace.row_id.tolist() == ids.tolist() and np.array_equal(trace.truth, development.loc[ids, config.CREDIT_TARGET]), "Treatment prediction alignment")
-            require(meta["identity"]["train_ids"] == fingerprint(development.index[folds.ne(row.fold)].tolist()) and
-                    meta["identity"]["validation_ids"] == fingerprint(ids.tolist()), "Treatment fold identity")
-            require(trace.prediction.isin([0, 1]).all() and trace.probability.between(0, 1).all(), "Treatment finite predictions")
-            f1s = []
-            for label in (0, 1):
-                tp = ((trace.truth == label) & (trace.prediction == label)).sum()
-                fp = ((trace.truth != label) & (trace.prediction == label)).sum()
-                fn = ((trace.truth == label) & (trace.prediction != label)).sum()
-                f1s.append(2 * tp / (2 * tp + fp + fn))
-            # Existing independent arithmetic bound, not a cross-hardware
-            # baseline acceptance tolerance.
-            require(abs(float(np.mean(f1s)) - row.f1_macro) < 1e-15, "Treatment confusion arithmetic")
-            diagnostics.append({"branch": "treatment_cv", "item": a["item"], "seconds": row.compute_seconds, "warnings": row.warnings, "details": json.dumps(detail, sort_keys=True)})
     jaccard, bounds = jaccard_tables(flags)
-    ks, treatment_cv = removal_ks(C, flags), pd.DataFrame(treatment_records)
+    treatment_cv, treatment_diagnostics = verify_treatment_evidence(out, runs["outlier"], development, folds)
+    diagnostics.extend(treatment_diagnostics)
+    ks = removal_ks(C, flags)
     treatment_selection = select_treatment(treatment_cv, fast)
-    means = {m: float(np.mean(treatment_cv.loc[treatment_cv.treatment.eq(m), "f1_macro"].to_numpy(dtype=np.float64))) for m in config.PHASE4_TREATMENTS}
-    chosen = next(m for m in config.PHASE4_TREATMENTS if means[m] >= max(means.values()) - .005)
+    # Independent choice arithmetic excludes the whole candidate on any failure.
+    means = {m: float(np.mean(rows.f1_macro.to_numpy(dtype=np.float64)))
+             for m in config.PHASE4_TREATMENTS
+             for rows in [treatment_cv.loc[treatment_cv.treatment.eq(m)]]
+             if ("status" not in rows or rows.status.eq("valid").all())}
+    chosen = next(m for m in config.PHASE4_TREATMENTS if m in means and means[m] >= max(means.values()) - .005)
     require(chosen == treatment_selection.loc[treatment_selection.provisional_choice, "treatment"].iloc[0] and (fast or chosen == "Keep"), "Independently recomputed treatment choice changed")
     for key, table in (("rates", pd.DataFrame(rates)), ("jaccard", jaccard.rename_axis("detector").reset_index()), ("jaccard_bounds", bounds.rename_axis("detector").reset_index()),
                        ("ks", ks), ("cv", treatment_cv), ("diagnostics", pd.DataFrame(diagnostics)), ("selection", treatment_selection)):
@@ -2958,6 +3102,178 @@ def compare_review_clones(default_name="b2_full_default", haswell_name="b2_full_
     print("PAIR_EXECUTION_VALID; NUMERICAL_ACCEPTANCE=" + report["numerical_acceptance"], flush=True)
     return report
 
+
+
+def run_g01_verification():
+    """V3.6 G-01: real full-mode export in small isolated failure fixtures.
+
+    The 200-row fixture is not a full scientific experiment or new baseline.
+    Methods/parameters stay unchanged; only population/prerequisite providers
+    are injected. No accepted full cache is read as a fixture computation.
+    """
+    from unittest import mock
+    import contextlib
+    import shutil
+    original_root, original_results = config.ROOT, config.RESULTS_DIR
+    base = config.PROCESSED_DIR / "fast/phase4/review_fixes" / ("g01_" + str(time.time_ns()))
+    base.mkdir(parents=True)
+    tracked = subprocess.check_output(["git", "ls-files"], cwd=original_root, text=True).splitlines()
+    protected = {original_root / p for p in tracked if p != "results/tabular_phase4_verification.csv"}
+    protected.update(p for p in (config.PROCESSED_DIR / "full").rglob("*") if p.is_file())
+    for profile in ("b2_full_default", "b2_full_haswell", "b2_full_comparison"):
+        protected.update(p for p in (base.parent / profile).rglob("*") if p.is_file())
+    snapshot = {str(p.relative_to(original_root)): {"sha256": sha256_file(p), "mtime_ns": p.stat().st_mtime_ns}
+                for p in protected if p.is_file()}
+    write_json(base / "preservation.json", snapshot)
+    prefix = (original_results / "tabular_phase4_verification.csv").read_bytes()
+    frame, folds = load_development()
+    ids = make_sample_ids(frame, folds, size=200)
+    frame, folds = frame.loc[ids], folds.loc[ids]
+    records = []
+    def check(name, action, evidence):
+        start = time.perf_counter()
+        action()
+        records.append({"check": "G01_" + name + "__" + base.name[4:], "status": "PASS", "seconds": time.perf_counter() - start, "evidence": evidence})
+        write_json(base / "checks.json", {"status": "RUNNING", "records": records})
+        print("PASS G01_" + name, flush=True)
+    def rejects(action, kind=SafetyContractViolation):
+        try:
+            action()
+        except kind:
+            return
+        raise AssertionError("Expected rejection: " + kind.__name__)
+    @contextlib.contextmanager
+    def fixture(name):
+        root = base / name
+        (root / "results").mkdir(parents=True)
+        for dep in ("full/credit_development.csv", "credit_cv_folds.csv", "credit_split.csv"):
+            target = root / "data/processed" / dep
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(config.PROCESSED_DIR / dep, target)
+        for csv in config.PHASE4_SCIENTIFIC_RESULTS:
+            shutil.copy2(original_results / csv, root / "results" / csv)
+        with mock.patch.multiple(config, ROOT=root, RESULTS_DIR=root / "results", PROCESSED_DIR=root / "data/processed"), \
+             mock.patch.object(sys.modules[__name__], "load_development", return_value=(frame, folds)), \
+             mock.patch.object(sys.modules[__name__], "source_contract", return_value={"fixture": "G01_200_rows"}), \
+             mock.patch.object(sys.modules[__name__], "imputation_prerequisite", return_value={"selection": pd.read_csv(original_results / "tabular_imputation_selection.csv")}):
+            yield root
+    builder = treatment_pipeline
+    def injected(target, failure, one_fold=True):
+        count = 0
+        def build(name, *args):
+            nonlocal count
+            pipeline = builder(name, *args)
+            if name == target:
+                count += 1
+                if not one_fold or count == 2:
+                    def fail(*args, **kwargs):
+                        raise failure
+                    pipeline.fit = fail
+            return pipeline
+        return build
+    holder = {}
+    def exclusion():
+        with fixture("full_exclusion") as root, mock.patch.object(sys.modules[__name__], "treatment_pipeline", injected("Capping", ValueError("G01 estimator-local fold failure"))):
+            result = run_outlier_review(False, use_cache=False)
+            cv, selection = result["cv"], result["selection"].set_index("treatment")
+            require(len(cv) == 15 and cv.status.eq("invalid").sum() == 1 and cv.loc[cv.status.eq("invalid"), "fold"].tolist() == [2], "Single failure, fifteen terminal folds")
+            require(not selection.loc["Capping", "eligible"] and not selection.loc["Capping", "selected"] and
+                    pd.isna(selection.loc["Capping", "mean_f1_macro"]) and bool(selection.loc["Capping", "exclusion_reason"]), "Whole candidate excluded without surviving-fold mean")
+            out = config.PROCESSED_DIR / "full/phase4/outlier"
+            run = json.loads((out / "run.json").read_text())
+            reconstructed, diagnostics = verify_treatment_evidence(out, run, frame, folds)
+            require(scientific_digest(reconstructed) == scientific_digest(cv) and len(diagnostics) == 15, "Failure-aware regenerated evidence")
+            for name in ("cv", "selection"):
+                scientific_result_identity(generated_results_dir() / f"tabular_outlier_{name}.csv")
+            require(selection.selected.sum() == 1 and selection.accepted_full.all(), "Full-mode isolated selection export")
+            # Fill unrelated tables from immutable references only for reporting;
+            # they are not claimed to be fixture-regenerated scientific evidence.
+            for name in config.PHASE4_SCIENTIFIC_RESULTS:
+                path = generated_results_dir() / name
+                if not path.exists():
+                    shutil.copy2(original_results / name, path)
+            report = numerical_difference_report(output=root / "report")
+            require(report["numerical_acceptance"] == "REVIEW_REQUIRED" and report["tolerance"] is None, "Exclusion differences disclosed, never auto-accepted")
+            failure = next(a for a in run["attempts"] if a.get("status") == "invalid")
+            path = out / "failures" / (failure["key"] + ".json")
+            saved = path.read_bytes()
+            atomic_bytes(path, saved + b" ")
+            rejects(lambda: verify_treatment_evidence(out, run, frame, folds))
+            atomic_bytes(path, saved)
+            changed = json.loads(json.dumps(run)); changed["identity"]["SEED"] = -1
+            rejects(lambda: verify_treatment_evidence(out, changed, frame, folds))
+            rejects(lambda: write_csv(config.RESULTS_DIR / "tabular_outlier_cv.csv", cv))
+            rejects(lambda: scientific_result_identity(generated_results_dir() / "tabular_outlier_cv.csv", exact=True))
+            holder["cv"] = cv
+    check("full_exclusion_export_evidence", exclusion, "ISOLATED 200-row full-mode runner; one Capping fold fails, all 15 terminal outcomes retained, failed candidate excluded/no surviving mean; export/identity/evidence reconstruction and difference reporting pass; exact/canonical checks reject altered science; failure checksum/dependency tampering rejected")
+    def contracts():
+        cv = holder["cv"]
+        for broken in (cv.iloc[:-1], pd.concat([cv, cv.iloc[[0]]]), cv.assign(status="pending"), cv.drop(columns="reason")):
+            rejects(lambda b=broken: select_treatment(b))
+            rejects(lambda b=broken: validate_scientific_frame("tabular_outlier_cv.csv", b))
+        default = cv.copy(); default.loc[default.treatment.eq("Keep") & default.fold.eq(1), ["f1_macro", "status", "reason"]] = [np.nan, "invalid", "default failure"]
+        rejects(lambda: select_treatment(default))
+        smoke = select_treatment(cv, True)
+        require(not smoke.selected.any() and not smoke.accepted_full.any(), "Smoke cannot select officially")
+        for column in ("encoder", "candidate", "sampler"):
+            summary = candidate_fold_summary(cv.rename(columns={"treatment": column}), column, config.PHASE4_TREATMENTS, "Keep")
+            require(not summary.set_index("candidate").loc["Capping", "eligible"], "Reusable outcome contract")
+        edge = pd.DataFrame([{"treatment": m, "fold": f, "f1_macro": v} for m, v in zip(config.PHASE4_TREATMENTS, (.795, .8, .79)) for f in range(1, 6)])
+        require(select_treatment(edge).loc[lambda x: x.selected, "treatment"].tolist() == ["Keep"], "Absolute inclusive 0.005 threshold")
+        edge.loc[edge.treatment.eq("Keep"), "f1_macro"] = np.nextafter(.8 - .005, -np.inf)
+        require(select_treatment(edge).loc[lambda x: x.selected, "treatment"].tolist() == ["Capping"], "Unrounded boundary")
+    check("P8_terminal_schema_reuse", contracts, "Incomplete/duplicate/pending/unpaired outcomes and failed default rejected; smoke never official; candidate-column contract reused for encoder/feature-selector/sampler fixtures; inclusive 0.005 and nextafter boundary checked")
+    def fatal_paths():
+        for name, target, error in (("default", "Keep", ValueError("default failure")),
+                                    ("safety", "Capping", SafetyContractViolation("alignment/leakage fixture")),
+                                    ("infrastructure", "Capping", MemoryError("OOM fixture"))):
+            with fixture(name), mock.patch.object(sys.modules[__name__], "treatment_pipeline", injected(target, error, False)):
+                rejects(lambda: run_outlier_review(False, use_cache=False), MemoryError if name == "infrastructure" else SafetyContractViolation)
+                require(not (generated_results_dir() / "tabular_outlier_selection.csv").exists(), "Aborted experiment published selection")
+        iterator = iter_manifest_folds
+        with fixture("incomplete"), mock.patch.object(sys.modules[__name__], "iter_manifest_folds",
+                side_effect=lambda X, f: (item for item in iterator(X, f) if item[0] != 5)):
+            rejects(lambda: run_outlier_review(False, use_cache=False))
+            require(not (generated_results_dir() / "tabular_outlier_selection.csv").exists(), "Incomplete experiment published selection")
+    check("fatal_no_publication", fatal_paths, "Real full-mode runner: failed Keep, non-default SafetyContractViolation and MemoryError, and missing terminal folds stop; no regenerated official selection published")
+    def success_and_smoke():
+        with fixture("success"):
+            result = run_outlier_review(False, use_cache=False)
+            require("status" not in result["cv"] and "eligible" not in result["selection"], "Successful schemas changed")
+            out = config.PROCESSED_DIR / "full/phase4/outlier"
+            run = json.loads((out / "run.json").read_text())
+            cv, diagnostics = verify_treatment_evidence(out, run, frame, folds)
+            require(scientific_digest(cv) == scientific_digest(result["cv"]) and len(diagnostics) == 15, "Successful evidence reconstruction")
+            cached = run_outlier_review(False)
+            require(sum(a["cache_hit"] for a in cached["attempts"]) == 24, "Actual 24/24 hits")
+            require(scientific_digest(cached["cv"]) == scientific_digest(result["cv"]), "Cached determinism")
+            attempt = next(a for a in cached["attempts"] if a["branch"] == "treatment_cv")
+            path = out / "cv" / (attempt["key"] + ".csv")
+            original = path.read_bytes()
+            atomic_bytes(path, original + b" ")
+            rejects(lambda: verify_treatment_evidence(out, run, frame, folds))
+            repaired = run_outlier_review(False)
+            require(sum(a["cache_hit"] for a in repaired["attempts"]) == 23, "Corrupt cache not selectively regenerated")
+            require(scientific_digest(repaired["cv"]) == scientific_digest(result["cv"]), "Cache repair science changed")
+            with mock.patch.object(sys.modules[__name__], "make_sample_ids", return_value=frame.index.to_numpy()):
+                smoke = run_outlier_review(True, use_cache=False)
+            require(not smoke["selection"].selected.any() and all(not a["cache_hit"] for a in smoke["attempts"]), "Smoke isolation")
+            require((config.PROCESSED_DIR / "fast/phase4/outlier/run.json").is_file(), "Smoke evidence missing")
+    check("success_cache_smoke", success_and_smoke, "Real unchanged-parameter 200-row fixture; legacy success schemas; strict evidence; actual 24/24 full hits, 23/24 after selective checksum-corruption recovery with exact science; smoke cold 0/24 hits, no official selection, separate paths")
+    def preservation():
+        for name in config.PHASE4_SCIENTIFIC_RESULTS:
+            scientific_result_identity(original_results / name, exact=True)
+        for name, state in snapshot.items():
+            path = original_root / name
+            require(sha256_file(path) == state["sha256"] and path.stat().st_mtime_ns == state["mtime_ns"], "Protected artifact changed: " + name)
+        require((original_results / "tabular_phase4_verification.csv").read_bytes() == prefix, "Prior verifier changed")
+    check("accepted_artifact_preservation", preservation, f"All 15 canonical scientific identities exact; {len(snapshot)} tracked/full/cache/profile artifacts retain bytes/mtimes; previous verification rows preserved; no accepted full experiments rerun")
+    evidence = {"status": "PASS", "gate": "G-01", "design": "V3.6", "fixture_rows": len(frame),
+                "full_scientific_experiments_rerun": False, "protected_files": len(snapshot), "records": records}
+    write_json(base / "checks.json", evidence)
+    atomic_bytes(original_results / "tabular_phase4_verification.csv", prefix + pd.DataFrame(records).to_csv(index=False, header=False, lineterminator="\n").encode())
+    print("G01_PASS " + str(base.relative_to(original_root)), flush=True)
+    return evidence
 
 
 def run_review_fix_verification():
