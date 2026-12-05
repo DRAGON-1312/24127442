@@ -17,9 +17,10 @@ Source checksums, versions, deduplication and splits are documented in the first
 2. **Tabular preprocessing**: imputation, outlier treatment, scaling, categorical encoding, feature selection and dimensionality reduction, class imbalance, the final pipeline, ablation and one holdout evaluation.
 
 3. **Text EDA**: review length, frequent words, vocabulary richness and Zipf's law on the IMDb development set.
+4. **Text preprocessing**: the normalisation pipeline and a comparison of word, sentence, character and BPE tokenisation.
 
-Chapters 1–3 are complete. The text preprocessing chapter and the final report are not completed yet.
+Chapters 1–3 and Sections 5.2–5.3 of Chapter 4 are complete. The remaining text preprocessing sections and the final report are not completed yet.
 
 ## Reading the results
 
-The reported experiments use the full data (`FAST=False`) and seed 42. Scores are development cross-validation results, except the tabular holdout evaluation in Section 4.10. The text exploratory analysis is descriptive and uses only the IMDb development set. The book shows saved notebook outputs and does not run code during the build.
+The reported experiments use the full data (`FAST=False`) and seed 42. Scores are development cross-validation results, except the tabular holdout evaluation in Section 4.10. The text exploratory analysis is descriptive and uses only the IMDb development set. In Chapter 4, tokenisers are fitted on development data; the IMDb holdout is used only to report out-of-vocabulary rates and sequence lengths. The book shows saved notebook outputs and does not run code during the build.

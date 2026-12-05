@@ -1,0 +1,12 @@
+diagnostic,value
+html_tag_spans,101629
+html_distinct_tag_names,7
+html_longest_span_chars,10
+url_matches,104
+mention_matches,9
+hashtag_matches,18
+docs_with_folded_characters,1812
+rating_tokens,1684
+standalone_numbers_removed,31468
+docs_with_rating_negative,658
+docs_with_rating_positive,813

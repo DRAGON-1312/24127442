@@ -5,7 +5,7 @@
 - Repository: <https://github.com/DRAGON-1312/24127442>
 - GitHub Pages: <https://dragon-1312.github.io/24127442/>
 
-The project studies statistics, preprocessing pipelines and their measured effect on tabular and text data. The method specification is **Design V3.6** (frozen). The tabular exploratory analysis and the tabular preprocessing experiments (Sections 4.3–4.10) are complete. The text exploratory analysis (Section 5.1, Chapter 3) is also complete, on the development set only. The text preprocessing chapter and the final report are not completed yet.
+The project studies statistics, preprocessing pipelines and their measured effect on tabular and text data. The method specification is **Design V3.6** (frozen). The tabular exploratory analysis and the tabular preprocessing experiments (Sections 4.3–4.10) are complete. The text exploratory analysis (Section 5.1, Chapter 3) is also complete, on the development set only. Text normalisation and tokenisation (Sections 5.2–5.3, Chapter 4) are complete. The remaining text preprocessing sections and the final report are not completed yet.
 
 ## Data
 
@@ -35,7 +35,8 @@ Prepared data keep provenance version V3.2.
 | `book/01_EDA_tabular.ipynb` | Data audit, preparation, distributions, correlation, missing values |
 | `book/02_preprocessing_tabular.ipynb` | Sections 4.3–4.10: imputation, outliers, scaling, encoding, feature selection, class imbalance, final pipeline, ablation and holdout |
 | `book/03_EDA_text.ipynb` | Section 5.1: text exploratory analysis on the IMDb development set |
-| `src/text.py` | Section 5.1 helpers, including `draw_wordcloud` (own implementation) and verification |
+| `book/04_preprocessing_text.ipynb` | Sections 5.2–5.3: text normalisation and tokenisation |
+| `src/text.py` | Section 5.1–5.3 helpers, including `draw_wordcloud` (own implementation) and verification |
 | `src/config.py` | Parameters, sources and result schemas |
 | `src/data.py` | Acquisition, qualification and preparation |
 | `src/stats_utils.py` | `little_mcar_test`, `vif_table` (own implementations) |
@@ -116,12 +117,26 @@ The holdout is evaluated once. Later runs reuse the saved predictions. If they a
 The first run downloads the NLTK `punkt_tab` and `stopwords` data from a pinned `nltk_data` commit into `data/raw/nltk_data/` and checks their SHA-256 values. The pinned commit and checksums were approved on 2026-12-05 (gate G-04). The checksums were recorded from the first download and are not independently confirmed.
 
 ```powershell
-& .\.venv\Scripts\python.exe -B -X utf8 -m nbconvert --to notebook --execute --inplace book_EDA_text.ipynb --ExecutePreprocessor.timeout=1800
+& .\.venv\Scripts\python.exe -B -X utf8 -m nbconvert --to notebook --execute --inplace book\03_EDA_text.ipynb --ExecutePreprocessor.timeout=1800
 & .\.venv\Scripts\python.exe -B -X utf8 -m src.text verify
 & .\.venv\Scripts\python.exe -B -X utf8 -m unittest tests.test_text_eda
 ```
 
 Set `$env:DM_TEXT_MODE = 'smoke'` for a 2,000-review check, whose output goes to `data/processed/fast/phase5/`; remove the variable before a full run.
+
+## Text preprocessing (Sections 5.2–5.3)
+
+Chapter 4 normalises the reviews and compares word, sentence, character and BPE tokenisation. All vocabularies and the BPE model are fitted on the development set; the holdout is read once, without labels, to measure out-of-vocabulary rates. Two decisions were approved by the student on 2026-12-05: HuggingFace `tokenizers` 0.21.0 for BPE (gate G-02; the assignment names this library, and no instructor confirmation is recorded) and the rating pattern in `NORM_RULES` (gate G-09).
+
+```powershell
+Remove-Item Env:DM_TEXT_MODE -ErrorAction SilentlyContinue
+$env:PYTHONHASHSEED = '0'
+& .\.venv\Scripts\python.exe -B -X utf8 -m nbconvert --to notebook --execute --inplace book\04_preprocessing_text.ipynb --ExecutePreprocessor.timeout=3600
+& .\.venv\Scripts\python.exe -B -X utf8 -m src.text verify --section 5.2-5.3
+& .\.venv\Scripts\python.exe -B -X utf8 -m unittest tests.test_text_pipeline
+```
+
+Executing the notebook saves `results/text_norm_steps.csv`, `results/text_norm_diagnostics.csv` and `results/text_tokenization.csv`. Verification recomputes the development results and does not open the holdout.
 
 ## Build and publish the book
 

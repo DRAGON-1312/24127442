@@ -1,0 +1,6 @@
+strategy,input_text,vocab_threshold,vocab_size_dev,oov_token,oov_type,mean_len_dev,median_len_dev,p95_len_dev,mean_len_hold,median_len_hold,p95_len_hold,fertility,pct_split,uses_holdout,note
+word,S6,count>=1,74094,0.00898640889083118,0.3663476305397104,238.70779794410535,178.0,611.8499999999985,233.0836917634763,176.0,592.0,,,True,all development types
+word_df5,S6,df>=5,27025,0.021094356172359278,0.6429766344888109,238.70779794410535,178.0,611.8499999999985,233.0836917634763,176.0,592.0,,,True,types in at least 5 development reviews
+sentence,"paragraphs, case and punctuation",count>=1,305736,0.9691337375653196,0.9913453391255228,12.624919691615805,10.0,30.0,12.37725610001206,10.0,30.0,,,True,unit property: whole sentences rarely repeat
+character,S6,count>=1,41,0.0,0.0,1267.2620061034372,937.0,3284.8499999999985,1235.6436467419705,919.0,3189.399999999994,,,True,closed alphabet after normalisation
+bpe,S6,count>=1,8000,0.0,0.0,272.17065531641504,201.0,708.0,266.59689673192105,199.0,688.0,1.1239301733194211,8.966080925102345,True,OOV means [UNK]

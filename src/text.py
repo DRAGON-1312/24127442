@@ -1,8 +1,10 @@
-"""Text helpers for the IMDb data: Section 5.1 exploratory analysis (Design V3.6).
+"""Text helpers for the IMDb data (Design V3.6): Sections 5.1-5.3.
 
-Only the development split (the official training set) is read. The holdout is
-never opened here. `python -m src.text verify` recomputes the Section 5.1 tables
-and compares them with the saved results.
+Everything is computed and fitted on the development split (the official training
+set). The holdout is read by one function only, for the descriptive
+out-of-vocabulary benchmark of Section 5.3. `python -m src.text verify
+[--section 5.2-5.3]` recomputes development results and compares them with the
+saved files; it never opens the holdout.
 """
 import argparse
 import hashlib
@@ -11,6 +13,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.request
 import zipfile
 from collections import Counter
@@ -58,8 +61,19 @@ NLTK_RESOURCES = {
     },
 }
 
-# Normalisation rules shared with Section 5.2. Section 5.1 uses steps 1 and 2 only.
-NORM_RULES = {"html_tag": r"</?[a-z][a-z0-9]*(?:\s[^<>]*)?/?>"}
+# Normalisation rules of Section 5.2. Section 5.1 uses steps 1 and 2 only.
+# The rating pattern was approved by the student (gate G-09, 2026-12-05).
+NORM_RULES = {
+    "html_tag": r"</?[a-z][a-z0-9]*(?:\s[^<>]*)?/?>",
+    "url": r"https?://\S+|www\.\S+",
+    "mention": r"(?<!\w)@[a-z_]\w*",
+    "hashtag": r"(?<!\w)#[a-z_]\w*",
+    "apostrophes": "\u2019\u2018\u00b4\u2032`",
+    "rating": r"(?<![\w.\-])(\d{1,2}(?:\.\d+)?)\s*/\s*10(?![\w/]|\.\d)",
+    "number": r"\b\d+\b",
+    "disallowed": r"[^a-z0-9_' !?]",
+    "loose_apostrophe": r"(?<![a-z])'|'(?![a-z])",
+}
 _HTML_TAG = re.compile(NORM_RULES["html_tag"], re.IGNORECASE)
 
 
@@ -309,6 +323,319 @@ def save_table(name, table, mode):
     return path
 
 
+# ---------------------------------------------------------------- Section 5.2
+
+_URL = re.compile(NORM_RULES["url"])
+_MENTION = re.compile(NORM_RULES["mention"])
+_HASHTAG = re.compile(NORM_RULES["hashtag"])
+_APOSTROPHES = str.maketrans({c: "'" for c in NORM_RULES["apostrophes"]})
+_RATING = re.compile(NORM_RULES["rating"])
+_NUMBER = re.compile(NORM_RULES["number"])
+_DISALLOWED = re.compile(NORM_RULES["disallowed"])
+_LOOSE_APOSTROPHE = re.compile(NORM_RULES["loose_apostrophe"])
+
+
+def s3_url(text):
+    return _URL.sub(" ", text)
+
+
+def s4_social(text):
+    return _HASHTAG.sub(" ", _MENTION.sub(" ", text))
+
+
+def fold_characters(text):
+    """Straight apostrophes, then NFKD with combining marks dropped."""
+    decomposed = unicodedata.normalize("NFKD", text.translate(_APOSTROPHES))
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def _rating_token(match):
+    value = float(match[1])
+    return f" rating_{int(value)} " if value <= 10 else match[0]
+
+
+def s5_special(text):
+    """Keep ratings as tokens; remove other numbers and special characters."""
+    text = _RATING.sub(_rating_token, fold_characters(text))
+    text = _DISALLOWED.sub(" ", _NUMBER.sub(" ", text))
+    return _LOOSE_APOSTROPHE.sub(" ", text)
+
+
+def s6_space(text):
+    return " ".join(text.split())
+
+
+NORM_STEPS = (("S1 lowercase", s1_lower), ("S2 HTML", s2_html), ("S3 URL", s3_url),
+              ("S4 mention/hashtag", s4_social), ("S5 special/number", s5_special),
+              ("S6 whitespace", s6_space))
+
+
+def normalize_steps(text):
+    """The six intermediate strings S1..S6 of one review."""
+    outputs = []
+    for _, step in NORM_STEPS:
+        text = step(text)
+        outputs.append(text)
+    return outputs
+
+
+def normalize(text):
+    return normalize_steps(text)[-1]
+
+
+def _step_row(name, documents, previous, previous_vocabulary):
+    words = np.array([len(d.split()) for d in documents])
+    vocabulary = len({w for d in documents for w in d.split()})
+    return {"step": name, "vocab_size": vocabulary,
+            "pct_change_prev": 100 * (vocabulary / previous_vocabulary - 1) if previous_vocabulary else np.nan,
+            "n_tokens": int(words.sum()), "mean_words": words.mean(), "median_words": np.median(words),
+            "p95_words": np.percentile(words, 95), "mean_chars": np.mean([len(d) for d in documents]),
+            "docs_changed": sum(a != b for a, b in zip(previous, documents)),
+            "chars_delta_signed": sum(map(len, documents)) - sum(map(len, previous)),
+            "empty_docs": int((words == 0).sum())}, words
+
+
+def normalization_report(frame):
+    """Per-step statistics, match counts, word lengths per step and the final texts.
+
+    Vocabulary means distinct whitespace-separated pieces. Stops, listing the row
+    IDs, if any review is empty after the last step.
+    """
+    current = frame.text.tolist()
+    row, words = _step_row("S0 raw", current, current, None)
+    rows, lengths, inputs = [row], {"S0 raw": words}, {}
+    for name, step in NORM_STEPS:
+        inputs[name] = current
+        output = [step(d) for d in current]
+        row, words = _step_row(name, output, current, rows[-1]["vocab_size"])
+        rows.append(row)
+        lengths[name] = words
+        current = output
+    table = pd.DataFrame(rows)
+    table.insert(3, "pct_change_raw", 100 * (table.vocab_size / table.vocab_size.iloc[0] - 1))
+    empty = frame.source_row_id[lengths["S6 whitespace"] == 0].tolist()
+    if empty:
+        raise ValueError(f"Empty after normalisation, source_row_id: {empty}")
+
+    tags = [m[0] for d in inputs["S2 HTML"] for m in _HTML_TAG.finditer(html.unescape(d))]
+    social = inputs["S4 mention/hashtag"]
+    folded = [fold_characters(d) for d in inputs["S5 special/number"]]
+    rated = np.array([any(float(m[1]) <= 10 for m in _RATING.finditer(d)) for d in folded])
+    diagnostics = {
+        "html_tag_spans": len(tags),
+        "html_distinct_tag_names": len({re.match(r"</?([a-z0-9]+)", t)[1] for t in tags}),
+        "html_longest_span_chars": max(map(len, tags), default=0),
+        "url_matches": sum(len(_URL.findall(d)) for d in inputs["S3 URL"]),
+        "mention_matches": sum(len(_MENTION.findall(d)) for d in social),
+        "hashtag_matches": sum(len(_HASHTAG.findall(d)) for d in social),
+        "docs_with_folded_characters": sum(a != b for a, b in zip(inputs["S5 special/number"], folded)),
+        "rating_tokens": sum(float(m[1]) <= 10 for d in folded for m in _RATING.finditer(d)),
+        "standalone_numbers_removed": sum(len(_NUMBER.findall(_RATING.sub(_rating_token, d))) for d in folded),
+    }
+    for label, name in LABELS.items():
+        diagnostics[f"docs_with_rating_{name}"] = int(rated[frame.label.to_numpy() == label].sum())
+    return table, pd.DataFrame(diagnostics.items(), columns=["diagnostic", "value"]), lengths, current
+
+
+# ---------------------------------------------------------------- Section 5.3
+
+BPE_VOCAB = 8000
+STRATEGIES = (("word", "S6"), ("word_df5", "S6"), ("sentence", "paragraphs, case and punctuation"),
+              ("character", "S6"), ("bpe", "S6"))
+_PARAGRAPH = re.compile(r"(?:<br\s*/?>\s*)+", re.IGNORECASE)
+
+
+def split_paragraphs(text):
+    return [p for p in _PARAGRAPH.split(html.unescape(text)) if p.strip()]
+
+
+def sentences(text):
+    """NLTK sentences of one raw review: split paragraphs, drop tags, keep case."""
+    return [s for p in split_paragraphs(text) for s in nltk.sent_tokenize(s6_space(s2_html(p)))]
+
+
+def train_bpe(texts):
+    """HuggingFace BPE (gate G-02: approved by the student on 2026-12-05).
+
+    Trained twice; vocabulary and merges must be identical.
+    """
+    os.environ["TOKENIZERS_PARALLELISM"] = "false"
+    from tokenizers import Tokenizer, models, pre_tokenizers, trainers
+
+    def once():
+        tokenizer = Tokenizer(models.BPE(unk_token="[UNK]"))
+        tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+        trainer = trainers.BpeTrainer(vocab_size=BPE_VOCAB, min_frequency=0,
+                                      special_tokens=["[UNK]"], show_progress=False)
+        tokenizer.train_from_iterator(texts, trainer=trainer)
+        return tokenizer
+
+    first, second = once(), once()
+    one, two = (json.loads(t.to_str())["model"] for t in (first, second))
+    if one["vocab"] != two["vocab"] or one["merges"] != two["merges"]:
+        raise RuntimeError("BPE training is not reproducible")
+    merges_sha256 = _sha256(json.dumps(one["merges"], ensure_ascii=False).encode("utf-8"))
+    return first, merges_sha256
+
+
+def bpe_encode(tokenizer, texts, batch=1000):
+    """Token lists, number of Whitespace pre-tokens and number of split pre-tokens."""
+    documents, pre_tokens, split = [], 0, 0
+    for start in range(0, len(texts), batch):
+        for encoding in tokenizer.encode_batch(texts[start:start + batch]):
+            documents.append(encoding.tokens)
+            pieces = Counter(encoding.word_ids)
+            pre_tokens += len(pieces)
+            split += sum(n > 1 for n in pieces.values())
+    return documents, pre_tokens, split
+
+
+def profile(documents):
+    """Unit counts and sequence length per document (a string is a character sequence)."""
+    counts = Counter()
+    for document in documents:
+        counts.update(document)
+    return counts, np.array([len(d) for d in documents])
+
+
+def oov_rates(counts, vocabulary):
+    """Share of tokens, and of distinct types, that are not in the vocabulary."""
+    unseen = [t for t in counts if t not in vocabulary]
+    return sum(counts[t] for t in unseen) / sum(counts.values()), len(unseen) / len(counts)
+
+
+def _length_stats(lengths, suffix):
+    return {f"mean_len_{suffix}": lengths.mean(), f"median_len_{suffix}": np.median(lengths),
+            f"p95_len_{suffix}": np.percentile(lengths, 95)}
+
+
+def _tokenize_all(raw_texts, normalised, tokenizer):
+    word = [nltk.word_tokenize(d) for d in normalised]
+    bpe, pre_tokens, split = bpe_encode(tokenizer, normalised)
+    documents = {"word": word, "word_df5": word, "sentence": [sentences(d) for d in raw_texts],
+                 "character": normalised, "bpe": bpe}
+    return documents, pre_tokens, split
+
+
+def tokenization_dev(raw_texts, normalised, mode):
+    """Fix every tokenizer vocabulary on development and save the BPE model."""
+    ensure_nltk_resources()
+    tokenizer, merges_sha256 = train_bpe(normalised)
+    folder = config.PROCESSED_DIR / ("full" if mode == "full" else "fast") / "phase5"
+    folder.mkdir(parents=True, exist_ok=True)
+    tokenizer.save(str(folder / "bpe_tokenizer.json"))
+    documents = _tokenize_all(list(raw_texts), normalised, tokenizer)[0]
+    vocabulary, lengths = {}, {}
+    for name, docs in documents.items():
+        counts, lengths[name] = profile(docs)
+        vocabulary[name] = set(counts)
+    frequency = Counter(t for d in documents["word"] for t in set(d))
+    vocabulary["word_df5"] = {t for t, n in frequency.items() if n >= 5}
+    vocabulary["bpe"] = set(tokenizer.get_vocab()) - {"[UNK]"}
+    sizes = {name: len(v) for name, v in vocabulary.items()}
+    sizes["bpe"] = tokenizer.get_vocab_size()
+    return {"tokenizer": tokenizer, "merges_sha256": merges_sha256, "vocabulary": vocabulary,
+            "sizes": sizes, "lengths": lengths}
+
+
+def load_holdout_texts(development, mode):
+    """Holdout review texts, without labels, for the Section 5.3 OOV benchmark only.
+
+    Smoke mode never opens the holdout: it uses 500 development reviews that are
+    not in the 2,000-review sample, as a stand-in.
+    """
+    if mode == "smoke":
+        full = load_development("full")
+        rest = full[~full.source_row_id.isin(development.source_row_id)]
+        return rest.text.iloc[:500].tolist()
+    key = "data/processed/full/imdb_holdout.csv"
+    path = config.ROOT / key
+    if not path.is_file() or _sha256(path.read_bytes().replace(b"\r\n", b"\n")) != \
+            config.PHASE4_PHASE2_CANONICAL_HASHES[key]:
+        raise RuntimeError("IMDb holdout data differs from the accepted Phase 2 content")
+    return pd.read_csv(path, usecols=["source_row_id", "text"]).sort_values("source_row_id").text.tolist()
+
+
+def tokenization_benchmark(dev, holdout_texts, mode):
+    """Vocabulary, OOV and sequence lengths of every strategy. Fits nothing."""
+    normalised = [normalize(t) for t in holdout_texts]
+    documents, pre_tokens, split = _tokenize_all(holdout_texts, normalised, dev["tokenizer"])
+    notes = {"word": "all development types", "word_df5": "types in at least 5 development reviews",
+             "sentence": "unit property: whole sentences rarely repeat",
+             "character": "closed alphabet after normalisation", "bpe": "OOV means [UNK]"}
+    rows = []
+    for name, input_text in STRATEGIES:
+        counts, lengths = profile(documents[name])
+        oov_token, oov_type = oov_rates(counts, dev["vocabulary"][name])
+        rows.append({"strategy": name, "input_text": input_text,
+                     "vocab_threshold": "df>=5" if name == "word_df5" else "count>=1",
+                     "vocab_size_dev": dev["sizes"][name], "oov_token": oov_token, "oov_type": oov_type,
+                     **_length_stats(dev["lengths"][name], "dev"), **_length_stats(lengths, "hold"),
+                     "fertility": sum(counts.values()) / pre_tokens if name == "bpe" else np.nan,
+                     "pct_split": 100 * split / pre_tokens if name == "bpe" else np.nan,
+                     "uses_holdout": mode == "full", "note": notes[name]})
+    return pd.DataFrame(rows)
+
+
+def save_result(name, table, mode):
+    """Save a Section 5.2/5.3 table (`name` without extension)."""
+    path = results_dir(mode) / f"{name}.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_bytes(_csv_bytes(table))
+    os.replace(temporary, path)
+    return path
+
+
+def _report(label, passed, failures):
+    print(f"{'PASS' if passed else 'FAIL'}  {label}")
+    if not passed:
+        failures.append(label)
+
+
+def check_notebook(name, failures):
+    """Sequential execution, no error output and FAST=False first (full mode)."""
+    notebook = json.loads((config.ROOT / "book" / name).read_text(encoding="utf-8"))
+    code = [c for c in notebook["cells"] if c["cell_type"] == "code"]
+    counts = [c.get("execution_count") for c in code]
+    first = "".join("".join(o.get("text", [])) for o in code[0].get("outputs", []))
+    _report(f"{name} executed sequentially", counts == list(range(1, len(code) + 1)), failures)
+    _report(f"{name} has no error output", not any(o.get("output_type") == "error"
+                                                   for c in code for o in c.get("outputs", [])), failures)
+    _report(f"{name} first output is FAST=False", "FAST=False" in first.splitlines(), failures)
+    if any(PENDING_MARKER in "".join(c["source"]) for c in notebook["cells"] if c["cell_type"] == "markdown"):
+        print(f"NOTE  {name} still has measured findings to be written")
+
+
+def verify_pipeline(mode="full"):
+    """Recompute Section 5.2 and the development side of 5.3; never opens the holdout."""
+    failures = []
+    frame = load_development(mode)
+    steps, diagnostics, _, normalised = normalization_report(frame)
+    for name, table in (("text_norm_steps", steps), ("text_norm_diagnostics", diagnostics)):
+        path = results_dir(mode) / f"{name}.csv"
+        _report(f"{name}.csv matches a recomputation",
+                path.is_file() and path.read_bytes().replace(b"\r\n", b"\n") == _csv_bytes(table), failures)
+    dev = tokenization_dev(frame.text, normalised, mode)
+    path = results_dir(mode) / "text_tokenization.csv"
+    if not path.is_file():
+        _report("text_tokenization.csv exists", False, failures)
+    else:
+        saved = pd.read_csv(path).set_index("strategy")
+        same = list(saved.index) == [name for name, _ in STRATEGIES]
+        if same:
+            for name, _ in STRATEGIES:
+                expected = {"vocab_size_dev": dev["sizes"][name], **_length_stats(dev["lengths"][name], "dev")}
+                same &= all(np.isclose(saved.loc[name, k], v) for k, v in expected.items())
+        _report("text_tokenization.csv development columns match", bool(same), failures)
+        rates = saved[["oov_token", "oov_type"]].to_numpy()
+        _report("OOV rates are present and within [0, 1]", bool(((rates >= 0) & (rates <= 1)).all()), failures)
+        _report("holdout flag matches the mode", bool((saved.uses_holdout == (mode == "full")).all()), failures)
+    if mode == "full":
+        check_notebook("04_preprocessing_text.ipynb", failures)
+    return failures
+
+
 def verify_eda(mode="full"):
     """Recompute every table and compare it with the saved CSV; check Notebook 03."""
     failures = []
@@ -319,23 +646,7 @@ def verify_eda(mode="full"):
         if not same:
             failures.append(name)
     if mode == "full":
-        notebook = json.loads((config.ROOT / "book" / "03_EDA_text.ipynb").read_text(encoding="utf-8"))
-        code = [c for c in notebook["cells"] if c["cell_type"] == "code"]
-        counts = [c.get("execution_count") for c in code]
-        first = "".join("".join(o.get("text", [])) for o in code[0].get("outputs", []))
-        checks = {
-            "notebook executed sequentially": counts == list(range(1, len(code) + 1)),
-            "notebook has no error output": not any(o.get("output_type") == "error"
-                                                    for c in code for o in c.get("outputs", [])),
-            "first output is FAST=False": "FAST=False" in first.splitlines(),
-        }
-        for label, passed in checks.items():
-            print(f"{'PASS' if passed else 'FAIL'}  {label}")
-            if not passed:
-                failures.append(label)
-        if any(PENDING_MARKER in "".join(c["source"]) for c in notebook["cells"]
-               if c["cell_type"] == "markdown"):
-            print("NOTE  Notebook 03 still has measured findings to be written")
+        check_notebook("03_EDA_text.ipynb", failures)
     return failures
 
 
@@ -343,8 +654,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m src.text")
     parser.add_argument("command", choices=["verify"])
     parser.add_argument("--mode", choices=["full", "smoke"], default="full")
+    parser.add_argument("--section", choices=["5.1", "5.2-5.3"], default="5.1")
     arguments = parser.parse_args(argv)
-    return 1 if verify_eda(arguments.mode) else 0
+    verify = verify_eda if arguments.section == "5.1" else verify_pipeline
+    return 1 if verify(arguments.mode) else 0
 
 
 if __name__ == "__main__":
