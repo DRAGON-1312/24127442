@@ -76,6 +76,11 @@ def validate(html=False):
             require(actual == expected, f"accepted scientific artifact changed: {name}")
     print(f"PASS: {len(inventory['sha256_lf'])} reference artifacts protected; "
           "scientific files and notebook execution content unchanged")
+    for name, expected in inventory.get("build_presentation", {}).get("sha256_lf", {}).items():
+        path = ROOT / name
+        require(path.is_file(), f"presentation source missing: {name}")
+        require(hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == expected,
+                f"unrecorded build-presentation change: {name}")
 
     paths = sorted((ROOT / "book").glob("*.ipynb"))
     require({p.stem for p in paths} == set(NOTEBOOKS), "expected exactly four notebooks")
@@ -130,8 +135,19 @@ def validate(html=False):
                 resolved = page.parent / unquote(parsed.path)
                 require(resolved.exists(), f"missing local HTML target in {page.name}: {target}")
             require("report.html" in source, f"report absent from navigation: {page.name}")
+            if page.stem == "02_preprocessing_tabular" and inventory.get("build_presentation"):
+                expected_cells = inventory["build_presentation"]["folded_diagnostic_cells"]
+                for index in expected_cells:
+                    require(f'id="tabular-diagnostic-{index}"' in source,
+                            f"missing folded diagnostic cell: {index}")
+                require(source.count('<details class="admonition hide below-input">') == len(expected_cells)
+                        and source.count("Show detailed diagnostic output") == len(expected_cells),
+                        f"expected {len(expected_cells)} native, expandable diagnostic outputs")
         require(figures > 0, "no rendered notebook figures")
         print(f"PASS: all {len(pages)} book pages, {figures} image elements, local links/assets; no Thebe scripts")
+        if inventory.get("build_presentation"):
+            print(f"PASS: {len(inventory['build_presentation']['folded_diagnostic_cells'])} Tabular outputs "
+                  "use native expandable details; notebooks unchanged")
 
 
 if __name__ == "__main__":

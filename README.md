@@ -104,4 +104,4 @@ Publication does not install or execute the numerical analysis stack; it install
 - The [all-MiniLM-L6-v2 model](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/blob/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/README.md), revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`, is Apache-2.0, downloaded into `data/raw/models/` and checked file by file. It is frozen and not fine-tuned. Its 256-word-piece limit truncates 41.2% of development reviews; pretraining overlap is unknown.
 - A few saved Tabular CSV labels remain in Vietnamese; notebooks display their English equivalents. CSV bytes and scientific helpers are preserved rather than edited for presentation.
 
-The [numerical reproduction reference](docs/reproduction.md) documents longer-running commands separately from the safe publication checks above.
+The [numerical reproduction reference](docs/reproduction.md) documents longer-running commands, implementation safeguards, numerical-profile comparisons and recorded runtimes, separately from the safe publication checks above.

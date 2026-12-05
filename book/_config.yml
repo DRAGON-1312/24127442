@@ -8,6 +8,8 @@ launch_buttons:
   thebe: false
   binderhub_url: ""
 sphinx:
+  local_extensions:
+    submission_presentation: _ext
   config:
     # Static assessment book: omit the unused Thebe extension and its scripts.
     # Keep the other Jupyter Book 1.0.4.post1 default extensions.
@@ -21,6 +23,7 @@ sphinx:
       - sphinx.ext.intersphinx
       - sphinx_design
       - sphinx_book_theme
+      - submission_presentation
 repository:
   url: https://github.com/DRAGON-1312/24127442
   branch: main

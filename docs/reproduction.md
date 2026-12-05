@@ -100,3 +100,54 @@ To follow progress from a second terminal: `Get-Content data\processed\full\phas
 
 `python -m src.text bench` repeats the benchmark and rewrites the frozen profile; it is not needed for a normal run. Checkpoints and embeddings are kept in `data/processed/full/phase5/` and are not committed.
 
+
+## Chapter 1 safeguards
+
+- Preparation records the run mode, seed, source identity, parameters and checksums in processed-file metadata. It rebuilds from the original data and validates cached artifacts before reuse; missing or invalid artifacts are reconstructed with the same cleaning rules and seed.
+- Row counts and aggregate class distributions of all five prepared datasets are checked even when caches are valid. Only labels are read, and unexpected counts stop execution.
+- Exploratory analysis reads values only from `data/processed/full/credit_development.csv`, after metadata, checksum and split-ID verification. Network and DNS access and other `read_csv` calls are blocked; other sources, prepared files and manifests are read only as bytes for integrity checks.
+- Checks preserve source data, prepared values and split identities, and verify the BH adjustment, effect-size bounds, correlation matrices and simulation cases. A separate fresh offline execution reproduced the EDA CSVs.
+- The EM non-convergence guard was tested with a mocked result (`n_iter=200`), not an observed failure on the data.
+
+## Chapter 2 safeguards and caches (Sections 4.3–4.7)
+
+**Modes and inputs.** `FAST=False` identifies the full benchmark. The `PHASE4_FAST=1` smoke run uses a deterministic 2,000-row fold/class sample with the same restricted fold assignments, writes to `data/processed/fast/phase4/` and cannot replace full results. Some rule-based scaler choices differ in smoke mode because of sample size and the normality-test branch. Source checksums, preparation metadata, row counts and split identities are validated; missing or invalid prepared artifacts are reconstructed in an isolated subprocess, and only verified files are restored. Credit bytes and the IMDb revision, schema, row counts and export checksums stay pinned (generated-text hashes normalize CRLF to LF). Source discrepancies stop execution. During development comparisons, holdout access is limited to aggregate-label and ID integrity checks. Six thread controls are set to one before scientific imports, so execution needs a fresh kernel.
+
+**Imputation (4.3).** Fold-score caches validate inputs, sample, mask and fold identities, parameters, code, environment and payload integrity, with atomic completion and separate full and smoke namespaces. Incomplete or corrupt entries are recomputed. Tests cover train-only fitting, deterministic masking, missing-data scoring, ties, failures, recovery and cache corruption. Two uncached smoke runs agreed exactly, and a cached run reused all 40 entries. Evidence: `results/tabular_phase4_verification.csv`.
+
+**Outliers (4.4).** The treatment pipeline checks finite values, schema and X/y alignment; empty numeric or categorical branches are skipped, and an empty classifier input invalidates a candidate. Saved flags and prediction traces allow F1, KS/BH and Jaccard values to be reconstructed without refitting a detector.
+
+**Scaling (4.5).** Chosen rule-based scalers and their diagnostics are saved for the descriptive fit and each fold. Method-specific fit or predict exceptions, nonfinite scores and empty inputs invalidate a candidate; leakage, misalignment, integrity or infrastructure failures stop selection.
+
+**Encoding (4.6).** Controlled synthetic tests cover the unknown-value fallbacks (including declared grades A–G), the difference between cross-fitted and full-mapping target values, new-data mapping and repeatability. Every candidate and fold has a recorded outcome. Diagnostics include category counts, infrequent combinations, unseen validation rows, smallest Target categories, Frequency collision groups and encoded dimensions. `tabular_encoding_vif.csv` is the source of truth for VIF (one row per variant and column, 172 rows); the summary counts are derived from it and checked by the verifier.
+
+**Feature selection (4.7).** The run consists of 122 units: 20 scoring, 80 selector cross-validation, 15 PCA comparison, 5 full-PCA consistency and 2 descriptive units. Verification covers all units, prediction alignment, five result schemas and checksums, feature identities, support counts, rankings, retention, stability, visualization IDs and six figures. Internals that were not saved are supported only by the executed configuration, source identity and targeted tests.
+
+## Chapter 2 numerical profiles
+
+The reference Cooperlake reconstruction started without caches (0/40 imputation hits; 24 outlier and 36 scaling entries computed) and matched all 15 reference tables after excluding only `compute_seconds` and `seconds`. `results/` keeps the reference CSVs; reruns save profile-specific tables under `data/processed/full/phase4/generated_results/`.
+
+| Comparison | Cooperlake | Haswell |
+| --- | --- | --- |
+| Execution integrity | Checks passed | Checks passed |
+| Selected methods | MICE / Keep / Standard | MICE / Keep / Standard |
+| Numerical differences from reference | 0 | 536 |
+| Cross-hardware numerical equivalence | Not certified | Not certified |
+
+The 536 differences are listed locally in `data/processed/fast/phase4/review_fixes/b2_full_comparison/differences.csv`. They include 76 k-NN fields (40 KNN-5, 36 KNN-10), with reconstruction differences that cannot all be called round-off; a donor-boundary explanation is a hypothesis, and the numerical error analysis is incomplete. Detector flags, 45 validation class-prediction arrays, eligibility and predictive rankings match. KS/BH stays 22/63, Levene/BH 34/42 and all 42 rule choices agree. The MICE to KNN-10 NRMSE gap changes from 0.126009 to 0.126100; treatment and scaler F1 margins are exact. Small ordering changes among affine-equivalent Levene statistics do not alter significance or selection.
+
+`verify_exact_scientific_results()` excludes only the two timing fields. `verify_review_clone()` rebuilds the 15 tables from saved payloads, predictions, masks and manifests and recomputes the selections. No numerical tolerance is added afterwards. Other hardware, BLAS builds and operating systems, including native Linux, were not tested.
+
+## Recorded runtimes (Sections 4.3–4.7)
+
+Reference CPU, single-thread Cooperlake OpenBLAS, first computation. Cached runs measure different work.
+
+| Section | Recorded time | Scope |
+| --- | ---: | --- |
+| 4.3 imputation | 42.577 s | First uncached invocation; summed method compute time 40.667 s |
+| 4.4 outliers | 20.864 s | Input validation, common-space fit, detection, KS and 15 CV fits |
+| 4.5 scaling | 10.4074 s | 6 descriptive and 30 CV entries |
+| 4.6 encoding | 10.8445 s | Invocation; summed CV compute time 5.8505 s |
+| 4.7 selection | 19.8660 s | Sum of 100 saved CV compute times only; excludes 20 scoring fits, PCA/t-SNE, plots, saving and overhead |
+
+The total wall-clock time of Section 4.7 and of the whole project was not measured.
