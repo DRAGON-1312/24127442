@@ -16,8 +16,10 @@ Source checksums, versions, deduplication and splits are documented in the first
 1. **Tabular EDA**: data audit and preparation, distributions, correlation and missing values.
 2. **Tabular preprocessing**: imputation, outlier treatment, scaling, categorical encoding, feature selection and dimensionality reduction, class imbalance, the final pipeline, ablation and one holdout evaluation.
 
-The text chapters and the final report are not completed yet.
+3. **Text EDA**: review length, frequent words, vocabulary richness and Zipf's law on the IMDb development set.
+
+Chapters 1–3 are complete. The text preprocessing chapter and the final report are not completed yet.
 
 ## Reading the results
 
-The reported experiments use the full data (`FAST=False`) and seed 42. Scores are development cross-validation results, except the tabular holdout evaluation in Section 4.10. The book shows saved notebook outputs and does not run code during the build.
+The reported experiments use the full data (`FAST=False`) and seed 42. Scores are development cross-validation results, except the tabular holdout evaluation in Section 4.10. The text exploratory analysis is descriptive and uses only the IMDb development set. The book shows saved notebook outputs and does not run code during the build.

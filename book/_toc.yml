@@ -3,3 +3,4 @@ root: index
 chapters:
   - file: 01_EDA_tabular
   - file: 02_preprocessing_tabular
+  - file: 03_EDA_text
