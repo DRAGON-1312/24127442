@@ -1241,7 +1241,12 @@ def categorical_columns(X):
 def check_named(X, y=None, finite=False):
     require(isinstance(X, pd.DataFrame) and X.index.is_unique and X.columns.is_unique,
             "Named unique DataFrame required")
-    require(set(X.columns) <= set(config.CREDIT_NUMERIC + config.CREDIT_CATEGORICAL), "Predictor schema")
+    allowed = set(config.CREDIT_NUMERIC + config.CREDIT_CATEGORICAL)
+    if X.attrs.get("encoding_section") == "4.6":
+        allowed.add("intent_grade")
+        if {"intent_grade", "loan_intent", "loan_grade"}.issubset(X):
+            require(X.intent_grade.equals(X.loan_intent.astype(str) + "_" + X.loan_grade.astype(str)), "Target-free intent_grade definition")
+    require(set(X.columns) <= allowed, "Predictor schema")
     if y is not None:
         require(isinstance(y, pd.Series) and X.index.equals(y.index) and y.isin([0, 1]).all(), "X/y alignment")
     if finite:
@@ -3463,6 +3468,779 @@ def plot_scaling_violins(result):
         plt.show()
 
 
+# Section 4.6: frozen V3.6. No Section 4.7 or later implementation.
+from sklearn.preprocessing import OrdinalEncoder, TargetEncoder
+from sklearn.exceptions import ConvergenceWarning
+from scipy import sparse
+
+
+def encoding_scientific_digest(frame):
+    # VIF legitimately includes positive infinity. Preserve it as an explicit
+    # scientific token; do not alter Phase 4A's accepted canonicalization.
+    return scientific_digest(frame.replace({np.inf: "inf", -np.inf: "-inf"}))
+
+
+def encoding_matrix(parts, n):
+    matrix = (sparse.hstack(parts, format="csr") if any(sparse.issparse(p) for p in parts) else
+              np.column_stack(parts)) if parts else np.empty((n, 0))
+    require(np.isfinite(matrix.data if sparse.issparse(matrix) else matrix).all(), "Nonfinite encoded matrix")
+    return matrix
+
+
+class BinaryEncoder(TransformerMixin, BaseEstimator):
+    """Lexicographic train codes 1..K; unseen=0; ceil(log2(K+1)) bits."""
+    def fit(self, X, y=None):
+        require(isinstance(X, pd.DataFrame) and X.index.is_unique and X.columns.is_unique, "Named binary input")
+        self.feature_names_in_ = list(X)
+        self.fit_ids_ = X.index.tolist()
+        self.maps_ = {c: {v: i + 1 for i, v in enumerate(sorted(X[c].unique()))} for c in X}
+        self.widths_ = {c: int(np.ceil(np.log2(len(self.maps_[c]) + 1))) for c in X}
+        return self
+
+    def transform(self, X):
+        require(list(X) == self.feature_names_in_, "Binary input schema")
+        arrays = []
+        for c in X:
+            codes = X[c].map(self.maps_[c]).fillna(0).to_numpy(dtype=np.int64)
+            arrays.append(((codes[:, None] >> np.arange(self.widths_[c] - 1, -1, -1)) & 1).astype(float))
+        return np.column_stack(arrays) if arrays else np.empty((len(X), 0))
+
+    def get_feature_names_out(self, input_features=None):
+        return np.array([f"{c}_bit{i}" for c in self.feature_names_in_ for i in range(self.widths_[c])], dtype=object)
+
+
+class FrequencyEncoder(TransformerMixin, BaseEstimator):
+    """Relative train frequency, one column/attribute; unseen=0."""
+    def fit(self, X, y=None):
+        require(isinstance(X, pd.DataFrame) and X.index.is_unique and X.columns.is_unique, "Named frequency input")
+        self.feature_names_in_, self.fit_ids_ = list(X), X.index.tolist()
+        self.maps_ = {c: X[c].value_counts(normalize=True).to_dict() for c in X}
+        return self
+
+    def transform(self, X):
+        require(list(X) == self.feature_names_in_, "Frequency input schema")
+        return np.column_stack([X[c].map(self.maps_[c]).fillna(0).to_numpy(dtype=float) for c in X])
+
+    def get_feature_names_out(self, input_features=None):
+        return np.array(self.feature_names_in_, dtype=object)
+
+
+class EncodingFeatures(TransformerMixin, BaseEstimator):
+    def __init__(self, feature_set="F0"):
+        self.feature_set = feature_set
+
+    def fit(self, X, y=None):
+        check_named(X, y)
+        self.fit_ids_ = X.index.tolist()
+        return self
+
+    def transform(self, X):
+        check_named(X)
+        result = X.copy()
+        if self.feature_set == "F1" and {"loan_intent", "loan_grade"}.issubset(X):
+            result["intent_grade"] = X.loan_intent.astype(str) + "_" + X.loan_grade.astype(str)
+            result.attrs["encoding_section"] = "4.6"
+        return result
+
+
+def encoding_categorical_columns(X):
+    return [c for c in (*config.CREDIT_CATEGORICAL, "intent_grade") if c in X]
+
+
+class CategoricalEncoding(TransformerMixin, BaseEstimator):
+    """Dynamic original/interacted branches, including true Target cross-fitting."""
+    def __init__(self, encoder="E1", vif=False):
+        self.encoder, self.vif = encoder, vif
+
+    def _fit(self, X, y, cross_fit):
+        check_named(X, y)
+        self.fit_ids_, self.feature_names_in_ = X.index.tolist(), list(X)
+        self.parts_, self.names_, self.target_changed_ = [], [], 0
+        outputs = []
+        for columns in ([c for c in X if c != "intent_grade"], [c for c in X if c == "intent_grade"]):
+            if not columns:
+                continue
+            interacted = columns == ["intent_grade"]
+            kind = self.encoder if interacted or self.encoder == "E2" else "E1"
+            if kind == "E1":
+                model = OneHotEncoder(drop="first" if self.vif else None,
+                    min_frequency=.01 if interacted else None,
+                    handle_unknown="infrequent_if_exist" if interacted else "ignore")
+            elif kind == "E2":
+                categories = [list("ABCDEFG") if c == "loan_grade" else sorted(X[c].unique()) for c in columns]
+                model = OrdinalEncoder(categories=categories, handle_unknown="use_encoded_value", unknown_value=-1)
+            elif kind == "E3":
+                model = TargetEncoder(target_type="binary", smooth="auto", cv=5, shuffle=True, random_state=42)
+            elif kind == "E4":
+                model = BinaryEncoder()
+            else:
+                require(kind == "E5", "Unknown encoding")
+                model = FrequencyEncoder()
+            part = X[columns]
+            values = model.fit_transform(part, y) if cross_fit else model.fit(part, y).transform(part)
+            if kind == "E3":
+                self.target_changed_ = int(np.count_nonzero(values != model.transform(part)))
+            scaler = StandardScaler() if kind in ("E2", "E3", "E5") else None
+            if scaler is not None:
+                values = scaler.fit_transform(values)
+            outputs.append(values)
+            self.parts_.append((columns, kind, model, scaler))
+            self.names_.extend(model.get_feature_names_out(columns).tolist())
+        return encoding_matrix(outputs, len(X))
+
+    def fit(self, X, y=None):
+        self._fit(X, y, False)
+        return self
+
+    def fit_transform(self, X, y=None, **fit_params):
+        return self._fit(X, y, True)
+
+    def transform(self, X):
+        require(list(X) == self.feature_names_in_, "Categorical encoding schema")
+        outputs = []
+        for columns, kind, model, scaler in self.parts_:
+            values = model.transform(X[columns])
+            outputs.append(scaler.transform(values) if scaler is not None else values)
+        return encoding_matrix(outputs, len(X))
+
+    def get_feature_names_out(self, input_features=None):
+        return np.array(self.names_, dtype=object)
+
+
+def encoding_pipeline(candidate):
+    require(candidate in config.PHASE4_ENCODING_CANDIDATES, "Unknown encoding candidate")
+    feature_set, encoder = candidate.split("-")
+    return Pipeline([
+        ("features", EncodingFeatures(feature_set)), ("correlation", CorrelationFilter()),
+        ("imputer", NumericImputer("mice")),
+        ("preprocess", ColumnTransformer([
+            ("numeric", StandardScaler(), numeric_columns),
+            ("categorical", CategoricalEncoding(encoder), encoding_categorical_columns)])),
+        ("classifier", LogisticRegression(max_iter=2000, random_state=42))])
+
+
+def encoding_prerequisites(recover=True):
+    """Frozen accepted science, not a trigger to rerun Phase 4A CV."""
+    required = ("full/credit_development.csv", "full/credit_development.csv.meta.json", "credit_cv_folds.csv", "credit_split.csv")
+    invalid = any(not (config.PROCESSED_DIR / p).is_file() for p in required)
+    for p in required:
+        name = "data/processed/" + p
+        if name in config.PHASE4_PHASE2_CANONICAL_HASHES and (config.PROCESSED_DIR / p).is_file():
+            invalid |= canonical_text_sha256(config.PROCESSED_DIR / p) != config.PHASE4_PHASE2_CANONICAL_HASHES[name]
+    if invalid:
+        require(recover, "Missing prepared dependency; run encoding recovery")
+        validate_phase2_inputs(config.ROOT)  # Existing approved prerequisite recovery.
+    for p in required:
+        name = "data/processed/" + p
+        if name in config.PHASE4_PHASE2_CANONICAL_HASHES:
+            require(canonical_text_sha256(config.PROCESSED_DIR / p) == config.PHASE4_PHASE2_CANONICAL_HASHES[name], "Approved development/fold/split content changed")
+    for name in config.PHASE4_SCIENTIFIC_RESULTS:
+        path = config.RESULTS_DIR / name
+        if not path.exists():
+            require(recover, "Missing accepted reference; run encoding recovery")
+            saved = subprocess.run(["git", "show", "HEAD:results/" + name], cwd=config.ROOT, capture_output=True)
+            require(saved.returncode == 0, "Cannot restore missing accepted reference: " + name)
+            validate_scientific_frame(name, pd.read_csv(__import__("io").BytesIO(saved.stdout), float_precision="round_trip"), exact=True)
+            atomic_bytes(path, saved.stdout)
+            print("Restored missing accepted reference from Git:", name, flush=True)
+        scientific_result_identity(path, exact=True)  # Corrupt canonical files stop, never overwrite.
+    selected = [pd.read_csv(config.RESULTS_DIR / "tabular_imputation_selection.csv").selected_imputer.iloc[0],
+                pd.read_csv(config.RESULTS_DIR / "tabular_outlier_selection.csv").query("selected").treatment.iloc[0],
+                pd.read_csv(config.RESULTS_DIR / "tabular_scaling_selection.csv").query("selected").scaler.iloc[0]]
+    require(selected == ["mice", "Keep", "Standard"], "Approved upstream choices changed")
+    path = config.PROCESSED_DIR / "full/credit_development.csv"
+    meta = json.loads(path.with_suffix(".csv.meta.json").read_text())
+    require(canonical_text_sha256(path) == meta["data_sha256"] and meta["source"]["credit_sha256"] == config.CREDIT_SHA256,
+            "Development source/integrity changed")
+    return {name: sha256_file(config.RESULTS_DIR / name) for name in config.PHASE4_SCIENTIFIC_RESULTS}
+
+
+def encoding_context(fast, recover=True):
+    require(type(fast) is bool, "Encoding mode must be bool")
+    upstream = encoding_prerequisites(recover)
+    frame, folds = load_development()
+    require(set(folds) == set(range(1, config.CV_N_SPLITS + 1)), "Required encoding fold manifest")
+    if fast:
+        ids = make_sample_ids(frame, folds)
+        frame, folds = frame.loc[ids], folds.loc[ids]
+    base = config.PROCESSED_DIR / ("fast" if fast else "full") / "phase4/encoding"
+    identity = {"section": "4.6", "design": "V3.6", "FAST": fast, "SEED": config.SEED,
+        "population": fingerprint({"ids": frame.index.tolist(), "folds": folds.tolist()}), "upstream": upstream,
+        "dependencies": {p: canonical_text_sha256(config.PROCESSED_DIR / p) for p in
+                         ("full/credit_development.csv", "credit_cv_folds.csv", "credit_split.csv")},
+        "code": {p: sha256_file(config.ROOT / p) for p in ("src/tabular.py", "src/config.py")},
+        "environment": {p: importlib.metadata.version(p) for p in ("numpy", "pandas", "scikit-learn", "scipy", "statsmodels", "imbalanced-learn")},
+        "python": platform.python_version(), "blas": blas_runtime(), "threads": {p: os.environ[p] for p in THREAD_ENV},
+        "candidates": list(config.PHASE4_ENCODING_CANDIDATES), "threshold": .005,
+        "encoder_parameters": {
+            "one_hot_original": parameter_metadata({**OneHotEncoder(handle_unknown="ignore").get_params(), "dtype": "numpy.float64"}),
+            "one_hot_interaction": parameter_metadata({**OneHotEncoder(min_frequency=.01, handle_unknown="infrequent_if_exist").get_params(), "dtype": "numpy.float64"}),
+            "ordinal": {"handle_unknown": "use_encoded_value", "unknown_value": -1, "loan_grade": list("ABCDEFG"), "other_order": "lexicographic_train"},
+            "target": TargetEncoder(target_type="binary", smooth="auto", cv=5, shuffle=True, random_state=42).get_params(),
+            "binary": {"codes": "lexical_1_to_K", "unknown": 0, "width": "ceil(log2(K+1))"},
+            "frequency": {"count": "relative_train", "unknown": 0},
+            "single_column_scaler": StandardScaler().get_params(), "vif_one_hot_drop": "first"},
+        "classifier": LogisticRegression(max_iter=2000, random_state=42).get_params(),
+        "imputer": parameter_metadata(make_imputer("mice").get_params())}
+    return frame, folds, base, identity
+
+
+def encoding_read_csv(path):
+    table = pd.read_csv(path, float_precision="round_trip", keep_default_na=False,
+                        dtype={"reason": str, "diagnostic": str, "attribute": str, "value": str})
+    for column in ("f1_macro", "mean_f1", "std_f1", "vif", "r2"):
+        if column in table:
+            table[column] = pd.to_numeric(table[column].mask(table[column].eq(""), np.nan), errors="raise")
+    return table
+
+
+def encoding_unit_read(base, identity):
+    directory = Path(base) / "units" / fingerprint(identity)
+    try:
+        meta = json.loads((directory / "meta.json").read_text())
+        require(meta["identity"] == identity and meta["status"] == "complete", "Encoding cache dependency/status")
+        tables = {}
+        require(set(meta["files"]) == ({"vif", "diagnostics"} if identity["unit"].startswith("vif/") else {"cv", "diagnostics", "predictions"}), "Encoding unit file set")
+        for name, info in meta["files"].items():
+            path = directory / (name + ".csv")
+            require(sha256_file(path) == info["sha256"], "Encoding cache payload checksum")
+            table = encoding_read_csv(path)
+            require(table.columns.tolist() == info["columns"] and len(table) == info["rows"], "Encoding cache schema/count")
+            if name in config.PHASE4_ENCODING_SCHEMAS:
+                require(table.columns.tolist() == config.PHASE4_ENCODING_SCHEMAS[name], "Encoding result schema")
+            tables[name] = table
+        return tables
+    except (OSError, ValueError, KeyError, TypeError):
+        if directory.exists():
+            print("Invalid encoding unit; recovering:", identity["unit"], flush=True)
+        return None
+
+
+def encoding_unit_write(base, identity, tables):
+    directory = Path(base) / "units" / fingerprint(identity)
+    files = {}
+    for name, table in tables.items():
+        path = directory / (name + ".csv")
+        write_csv(path, table)
+        files[name] = {"sha256": sha256_file(path), "columns": table.columns.tolist(), "rows": len(table)}
+    write_json(directory / "meta.json", {"identity": identity, "status": "complete", "files": files})
+
+
+def encoding_diagnostics(pipeline, train, y, validation, candidate, fold):
+    records = []
+    def add(diagnostic, attribute, value):
+        records.append({"fold": fold, "candidate": candidate, "diagnostic": diagnostic, "attribute": attribute, "value": value})
+    features = pipeline.named_steps["features"]
+    corr, imp = pipeline.named_steps["correlation"], pipeline.named_steps["imputer"]
+    require(features.fit_ids_ == corr.fit_ids_ == imp.fit_ids_ == train.index.tolist(), "Encoding fold-local fit IDs")
+    a = imp.transform(corr.transform(features.transform(train)))
+    b = imp.transform(corr.transform(features.transform(validation)))
+    require(a.index.equals(train.index) and b.index.equals(validation.index), "Encoding row preservation")
+    cats = encoding_categorical_columns(a)
+    pre = pipeline.named_steps["preprocess"]
+    if numeric_columns(a):
+        require(pre.named_transformers_["numeric"].n_samples_seen_ == len(train), "Numeric scaler fit scope")
+    add("numeric_columns", "", json.dumps(numeric_columns(a)))
+    add("categorical_columns", "", json.dumps(cats))
+    unknown_any = np.zeros(len(validation), dtype=bool)
+    for c in cats:
+        add("train_n_categories", c, a[c].nunique())
+        unseen = ~b[c].isin(a[c].unique())
+        add("validation_unseen_rows", c, int(unseen.sum()))
+        unknown_any |= unseen.to_numpy()
+    add("validation_any_unseen_rows", "", int(unknown_any.sum()))
+    add("fit_ids_sha256", "", fingerprint(train.index.tolist()))
+    add("validation_ids_sha256", "", fingerprint(validation.index.tolist()))
+    if cats:
+        encoder = pre.named_transformers_["categorical"]
+        require(encoder.fit_ids_ == train.index.tolist(), "Categorical fit scope")
+        for columns, kind, model, scaler in encoder.parts_:
+            if kind == "E1" and columns == ["intent_grade"]:
+                infrequent = model.infrequent_categories_[0]
+                add("infrequent_combinations", "intent_grade", 0 if infrequent is None else len(infrequent))
+            if kind == "E3":
+                groups = y.groupby(a.intent_grade).agg(["count", "mean", "var"])
+                counts = a.intent_grade.value_counts()
+                smallest = sorted(counts.index, key=lambda c: (counts[c], c))[0]
+                add("target_smallest_category", "intent_grade", smallest)
+                add("target_n_c", smallest, int(counts[smallest]))
+                add("target_ybar_c", smallest, float(groups.loc[smallest, "mean"]))
+                # Population variance: singleton/pure categories have sigma_c^2=0.
+                add("target_zero_variance_categories", "intent_grade", int(y.groupby(a.intent_grade).var(ddof=0).eq(0).sum()))
+                add("target_crossfit_changed_values", "intent_grade", encoder.target_changed_)
+            if kind == "E4":
+                require(model.widths_["intent_grade"] == int(np.ceil(np.log2(a.intent_grade.nunique() + 1))), "Binary dimension")
+                add("binary_n_cols", "intent_grade", model.widths_["intent_grade"])
+            if kind == "E5":
+                add("frequency_collision_groups", "intent_grade", int(a.intent_grade.value_counts().value_counts().gt(1).sum()))
+    return pd.DataFrame(records, columns=config.PHASE4_ENCODING_SCHEMAS["diagnostics"])
+
+
+def encoding_common_population(frame, fast, base, identity, allow_fit=True):
+    numeric = frame[list(config.CREDIT_NUMERIC)]
+    item = {**identity, "branch": "common_post_Keep"}
+    schema = ["row_id", *numeric]
+    cached = outlier_cache_read(base / "population", item, schema, len(frame))
+    if cached:
+        require(cached[0].row_id.tolist() == frame.index.tolist(), "Encoding common IDs")
+        return cached[0].set_index("row_id")
+    require(allow_fit, "Missing/invalid encoding descriptive population; run section recovery")
+    common = None
+    if not fast:
+        # Read-only reuse of an accepted descriptive unit requires an explicitly
+        # matching numerical profile as well as data/parameters/selection hashes.
+        for path in sorted((config.PROCESSED_DIR / "full/phase4/scaling/common").glob("*.meta.json")):
+            try:
+                meta = json.loads(path.read_text())
+                saved = meta["identity"]
+                if saved.get("branch") != "common_post_treatment" or saved.get("FAST") is not False or saved.get("blas") != identity["blas"]:
+                    continue
+                require(path.name == fingerprint(saved) + ".meta.json", "Historical common key")
+                require(saved["upstream"] == {"imputer": "mice", "treatment": "Keep"}, "Historical common upstream")
+                require(saved["parameters"]["imputer"] == parameter_metadata(make_imputer("mice").get_params()), "Historical common imputer parameters")
+                require(all(canonical_text_sha256(config.PROCESSED_DIR / p) == h for p, h in saved["dependencies"].items()), "Historical common dependencies")
+                require(all(sha256_file(config.ROOT / p) == h for p, h in saved["upstream_hashes"].items()), "Historical common accepted references")
+                value = scaling_cache_read(path.parent, saved, schema, len(frame))
+                if value:
+                    require(value[0].row_id.tolist() == frame.index.tolist(), "Historical common population IDs")
+                    common = value[0].set_index("row_id")
+                    print("4.6 common population: reused strict accepted 4.5 cache", flush=True)
+                    break
+            except (OSError, ValueError, KeyError, TypeError):
+                print("Invalid historical descriptive cache; recovering Section 4.6 population separately", flush=True)
+    if common is None:
+        print("4.6 common population: recovering approved descriptive MICE only; no upstream CV", flush=True)
+        common = pd.DataFrame(make_imputer("mice").fit_transform(numeric), index=numeric.index, columns=numeric.columns)
+    require(common.index.equals(frame.index) and np.isfinite(common.to_numpy()).all(), "Common post-Keep finite population")
+    outlier_cache_write(base / "population", item, common.reset_index(), {"seconds": 0., "warnings": []})
+    return common
+
+
+def encoding_vif_unit(frame, common, candidate):
+    from src.stats_utils import vif_table
+    rows, diagnostics = [], []
+    numeric = StandardScaler().fit_transform(common)
+    names = list(common)
+    matrix = numeric
+    if candidate != "numeric_reference":
+        feature_set, kind = candidate.split("-")
+        X = EncodingFeatures(feature_set).fit_transform(frame.drop(columns=config.CREDIT_TARGET))
+        cats = X[encoding_categorical_columns(X)]
+        encoder = CategoricalEncoding(kind, vif=True)
+        encoded = encoder.fit_transform(cats, frame[config.CREDIT_TARGET])
+        matrix = encoding_matrix([numeric, encoded], len(frame))
+        names += encoder.get_feature_names_out().tolist()
+        if candidate == "F1-E2" and "intent_grade" in cats:
+            orig, interacted = encoder.parts_[0][2], encoder.parts_[1][2]
+            codes = orig.transform(cats[encoder.parts_[0][0]])
+            ig = interacted.transform(cats[["intent_grade"]])[:, 0]
+            residual = float(np.max(np.abs(ig - 7 * codes[:, encoder.parts_[0][0].index("loan_intent")] - codes[:, encoder.parts_[0][0].index("loan_grade")])))
+            diagnostics.append({"fold": "descriptive", "candidate": candidate, "diagnostic": "ordinal_intent_grade_max_residual", "attribute": "intent_grade", "value": residual})
+            print("ORDINAL_INTENT_GRADE_MAX_RESIDUAL:", residual, "combinations:", cats.intent_grade.nunique(), flush=True)
+    dense = matrix.toarray() if sparse.issparse(matrix) else matrix
+    data = pd.DataFrame(dense, index=frame.index, columns=names)
+    table = vif_table(data)
+    for row in table.itertuples():
+        rows.append({"variant": candidate, "column": row.feature, "vif": row.vif, "r2": row.r_squared,
+                     "vif_label": "inf" if np.isinf(row.vif) else "finite", "n_rows": len(frame)})
+    for column in table.attrs["dropped_constant_columns"]:
+        rows.append({"variant": candidate, "column": column, "vif": np.nan, "r2": np.nan, "vif_label": "undefined_constant", "n_rows": len(frame)})
+    return pd.DataFrame(rows, columns=config.PHASE4_ENCODING_SCHEMAS["vif"]), pd.DataFrame(diagnostics, columns=config.PHASE4_ENCODING_SCHEMAS["diagnostics"])
+
+
+def encoding_vif_summaries(vif):
+    records = []
+    for name in ("numeric_reference", *config.PHASE4_ENCODING_CANDIDATES):
+        values = vif.loc[vif.variant.eq(name), "vif"]
+        require(len(values) > 0, "Missing descriptive VIF variant")
+        summaries = {"vif_n_cols": len(values), "vif_n_gt10": int(values.gt(10).sum()), "vif_n_inf": int(np.isinf(values).sum()),
+                     "vif_max": float(values.max()), "vif_median": float(values.median())}
+        for diagnostic, value in summaries.items():
+            records.append({"fold": "descriptive", "candidate": name, "diagnostic": diagnostic, "attribute": "", "value": value})
+    return pd.DataFrame(records, columns=config.PHASE4_ENCODING_SCHEMAS["diagnostics"])
+
+
+def select_encoding(cv, fast=False):
+    summary = candidate_fold_summary(cv, "candidate", config.PHASE4_ENCODING_CANDIDATES, config.PHASE4_ENCODING_CANDIDATES[0])
+    maximum = float(summary["mean"].max())
+    accepted = summary.eligible & summary["mean"].ge(maximum - .005)
+    winner = summary.loc[accepted, "candidate"].iloc[0]
+    return pd.DataFrame([{"candidate": row.candidate, "simplicity_rank": rank,
+        "mean_f1": row.mean, "std_f1": row.std, "accepted": bool(accepted.iloc[rank - 1]) and not fast,
+        "selected": row.candidate == winner and not fast,
+        "reason": row.reason if not row.eligible else "SMOKE: provisional only" if fast else ""}
+        for rank, row in enumerate(summary.itertuples(index=False), 1)], columns=config.PHASE4_ENCODING_SCHEMAS["selection"])
+
+
+def validate_encoding_cv_unit(tables, candidate, fold, train, validation, frame):
+    cv, trace = tables["cv"], tables["predictions"]
+    require(len(cv) == 1 and cv.candidate.iloc[0] == candidate and cv.fold.iloc[0] == fold, "Encoding CV identity")
+    row = cv.iloc[0]
+    require(row.feature_set == candidate.split("-")[0] and row.encoder == candidate.split("-")[1] and
+            row.simplicity_rank == config.PHASE4_ENCODING_CANDIDATES.index(candidate) + 1, "Candidate/rank metadata")
+    require(row.status in ("valid", "invalid") and np.isfinite(row.compute_seconds) and row.compute_seconds >= 0, "Terminal encoding outcome")
+    require(trace.columns.tolist() == ["row_id", "truth", "prediction", "probability"], "Encoding prediction schema")
+    if row.status == "invalid":
+        require(pd.isna(row.f1_macro) and bool(str(row.reason).strip()) and len(trace) == 0, "Invalid candidate score/reason")
+    else:
+        require(row.reason == "" and np.isfinite(row.f1_macro) and 0 <= row.f1_macro <= 1 and row.n_cols_classifier > 0,
+                "Valid encoding score/dimension")
+        require(trace.row_id.tolist() == validation.index.tolist() and np.array_equal(trace.truth, frame.loc[validation.index, config.CREDIT_TARGET]), "Encoding prediction row IDs/truth")
+        require(trace.prediction.isin([0, 1]).all() and np.isfinite(trace.probability).all() and trace.probability.between(0, 1).all(), "Encoding prediction domain")
+        require(float(f1_score(trace.truth, trace.prediction, average="macro", zero_division=0)) == row.f1_macro, "Independent encoding F1")
+        diagnostics = tables["diagnostics"]
+        for diagnostic, ids in (("fit_ids_sha256", train.index), ("validation_ids_sha256", validation.index)):
+            values = diagnostics.loc[diagnostics.diagnostic.eq(diagnostic), "value"].tolist()
+            require(values == [fingerprint(ids.tolist())], "Encoding fold-local diagnostic identity")
+
+
+def encoding_cv_unit(frame, train, validation, candidate, fold):
+    pipeline = encoding_pipeline(candidate)
+    start = time.perf_counter()
+    diagnostic = pd.DataFrame(columns=config.PHASE4_ENCODING_SCHEMAS["diagnostics"])
+    trace = pd.DataFrame(columns=["row_id", "truth", "prediction", "probability"])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            prediction, probability = candidate_predictions(pipeline, train, frame.loc[train.index, config.CREDIT_TARGET], validation)
+            score = float(f1_score(frame.loc[validation.index, config.CREDIT_TARGET], prediction, average="macro", zero_division=0))
+            if not np.isfinite(score) or pipeline.named_steps["classifier"].n_features_in_ <= 0:
+                raise CandidateFailure("Nonfinite score/empty classifier input")
+            diagnostic = encoding_diagnostics(pipeline, train, frame.loc[train.index, config.CREDIT_TARGET], validation, candidate, fold)
+            trace = pd.DataFrame({"row_id": validation.index, "truth": frame.loc[validation.index, config.CREDIT_TARGET].to_numpy(), "prediction": prediction, "probability": probability})
+            status, reason, dimensions = "valid", "", pipeline.named_steps["classifier"].n_features_in_
+        except CandidateFailure as error:
+            score, status, reason, dimensions = np.nan, "invalid", str(error), 0
+    cv = pd.DataFrame([{"candidate": candidate, "feature_set": candidate.split("-")[0], "encoder": candidate.split("-")[1],
+        "simplicity_rank": config.PHASE4_ENCODING_CANDIDATES.index(candidate) + 1, "fold": fold, "f1_macro": score,
+        "n_cols_classifier": dimensions, "convergence_warnings": sum(issubclass(w.category, ConvergenceWarning) for w in caught),
+        "compute_seconds": time.perf_counter() - start, "status": status, "reason": reason}], columns=config.PHASE4_ENCODING_SCHEMAS["cv"])
+    return {"cv": cv, "diagnostics": diagnostic, "predictions": trace}
+
+
+def encoding_unit_plan(frame, folds, identity):
+    X = frame.drop(columns=config.CREDIT_TARGET)
+    return [(dict(identity, unit=f"cv/{name}/{fold}", train_ids=fingerprint(train.index.tolist()),
+                  validation_ids=fingerprint(validation.index.tolist())), name, fold, train, validation)
+            for name in config.PHASE4_ENCODING_CANDIDATES for fold, train, validation in iter_manifest_folds(X, folds)]
+
+
+def validate_encoding_vif(table, variant, n_rows):
+    require(len(table) > 0 and table.variant.eq(variant).all() and table.column.is_unique and table.n_rows.eq(n_rows).all(), "VIF variant/population/column identity")
+    for row in table.itertuples():
+        if row.vif_label == "undefined_constant":
+            require(pd.isna(row.vif) and pd.isna(row.r2), "Constant VIF definition")
+        elif row.vif_label == "inf":
+            require(np.isposinf(row.vif) and row.r2 == 1, "Infinite VIF definition")
+        else:
+            require(row.vif_label == "finite" and np.isfinite(row.vif) and row.vif > 0 and row.r2 == 1 - 1 / row.vif, "VIF/R2 arithmetic")
+
+
+def assemble_encoding(tables, fast):
+    cv = pd.concat([t["cv"] for t in tables if "cv" in t], ignore_index=True)
+    vif = pd.concat([t["vif"] for t in tables if "vif" in t], ignore_index=True)
+    diagnostics = pd.concat([t["diagnostics"] for t in tables], ignore_index=True)
+    summaries = encoding_vif_summaries(vif)
+    # Compare best eligible mean-score F1 and F0 variants on the same folds.
+    # Do not choose a different oracle candidate independently within each fold.
+    selection = select_encoding(cv, fast)
+    compared = {}
+    for group in ("F0", "F1"):
+        eligible = selection.loc[selection.candidate.str.startswith(group) & selection.mean_f1.notna()]
+        compared[group] = eligible.loc[eligible.mean_f1.eq(eligible.mean_f1.max()), "candidate"].iloc[0] if len(eligible) else None
+    deltas = []
+    for fold in sorted(cv.fold.unique()):
+        rows = cv.loc[cv.fold.eq(fold) & cv.status.eq("valid")]
+        a = rows.loc[rows.candidate.eq(compared["F0"]), "f1_macro"].max()
+        b = rows.loc[rows.candidate.eq(compared["F1"]), "f1_macro"].max()
+        deltas.append({"fold": fold, "candidate": "F1_vs_F0", "diagnostic": "delta_best_F1_minus_best_F0", "attribute": "", "value": b - a})
+    values = [r["value"] for r in deltas]
+    deltas.append({"fold": "summary", "candidate": "F1_vs_F0", "diagnostic": "n_folds_F1_wins", "attribute": "", "value": sum(v > 0 for v in values) if all(np.isfinite(values)) else np.nan})
+    for group, candidate in compared.items():
+        deltas.append({"fold": "summary", "candidate": "F1_vs_F0", "diagnostic": "compared_" + group + "_candidate", "attribute": "", "value": candidate or "undefined: no eligible candidate"})
+    diagnostics = pd.concat([diagnostics, summaries, pd.DataFrame(deltas)], ignore_index=True)
+    diagnostics["value"] = diagnostics["value"].map(str)
+    return {"cv": cv, "vif": vif, "diagnostics": diagnostics, "selection": selection}
+
+
+def encoding_progress(base, value):
+    base.mkdir(parents=True, exist_ok=True)
+    print(value, flush=True)
+    with (base / "progress.log").open("a", encoding="utf-8") as stream:
+        stream.write(value + "\n")
+
+
+def run_encoding_review(fast=None, use_cache=True):
+    started = time.perf_counter()
+    fast = config.PHASE4_FAST if fast is None else fast
+    frame, folds, base, identity = encoding_context(fast)
+    print("Active OpenBLAS:", json.dumps(identity["blas"], sort_keys=True), flush=True)
+    plan = encoding_unit_plan(frame, folds, identity)
+    variants = ("numeric_reference", *config.PHASE4_ENCODING_CANDIDATES)
+    expected = len(plan) + len(variants)
+    encoding_progress(base, f"START 4.6 {'SMOKE' if fast else 'FULL'} rows={len(frame)} cv_units={len(plan)} vif_units={len(variants)} identity={fingerprint(identity)}")
+    attempts, all_tables = [], []
+    def finish(item, tables, hit):
+        all_tables.append(tables)
+        attempts.append({"unit": item["unit"], "key": fingerprint(item), "cache_hit": bool(hit)})
+        write_json(base / "progress.json", {"status": "running", "identity": identity, "expected_units": expected,
+                                           "completed_units": len(attempts), "attempts": attempts})
+        encoding_progress(base, f"4.6 {len(attempts)}/{expected} {item['unit']} cache={bool(hit)}")
+    for item, candidate, fold, train, validation in plan:
+        tables = encoding_unit_read(base, item) if use_cache else None
+        hit = tables is not None
+        if tables is None:
+            tables = encoding_cv_unit(frame, train, validation, candidate, fold)
+            validate_encoding_cv_unit(tables, candidate, fold, train, validation, frame)
+            encoding_unit_write(base, item, tables)
+        else:
+            validate_encoding_cv_unit(tables, candidate, fold, train, validation, frame)
+        finish(item, tables, hit)
+    # Refuse a failed default/incomplete CV before descriptive work or publication.
+    select_encoding(pd.concat([t["cv"] for t in all_tables], ignore_index=True), fast)
+    common = None
+    for variant in variants:
+        item = dict(identity, unit="vif/" + variant)
+        tables = encoding_unit_read(base, item) if use_cache else None
+        hit = tables is not None
+        if tables is None:
+            if common is None:
+                common = encoding_common_population(frame, fast, base, identity)
+            vif, diagnostics = encoding_vif_unit(frame, common, variant)
+            tables = {"vif": vif, "diagnostics": diagnostics}
+            validate_encoding_vif(vif, variant, len(frame))
+            encoding_unit_write(base, item, tables)
+        else:
+            validate_encoding_vif(tables["vif"], variant, len(frame))
+        finish(item, tables, hit)
+    result = assemble_encoding(all_tables, fast)
+    require(len(attempts) == expected, "Incomplete encoding experiment cannot publish")
+    output = base / "results"
+    payloads = {}
+    for name, table in result.items():
+        require(table.columns.tolist() == config.PHASE4_ENCODING_SCHEMAS[name], "Encoding export schema")
+        path = output / f"tabular_encoding_{name}.csv"
+        write_csv(path, table)
+        payloads[name] = {"sha256": sha256_file(path), "science": encoding_scientific_digest(table)}
+    if not fast:
+        # Preflight ALL official files before changing any: existing science is immutable.
+        for name, table in result.items():
+            path = config.RESULTS_DIR / f"tabular_encoding_{name}.csv"
+            if path.exists():
+                require(encoding_scientific_digest(encoding_read_csv(path)) == encoding_scientific_digest(table),
+                        "Existing encoding science differs; preserve it and request review: " + name)
+        for name, table in result.items():
+            path = config.RESULTS_DIR / f"tabular_encoding_{name}.csv"
+            if not path.exists():
+                write_csv(path, table)
+            payloads[name]["official_sha256"] = sha256_file(path)
+    completion = {"status": "complete", "identity": identity, "FAST": fast, "population_rows": len(frame),
+                  "seconds": time.perf_counter() - started,
+                  "expected_cv_units": len(plan), "expected_vif_units": len(variants), "expected_units": expected,
+                  "attempts": attempts, "results": payloads,
+                  "selected_encoder": result["selection"].loc[result["selection"].selected, "candidate"].tolist()}
+    write_json(base / "completion.json", completion)  # Commit marker written LAST.
+    encoding_progress(base, f"ENCODING_{'SMOKE' if fast else 'FULL'}_COMPLETE cv={len(plan)} vif={len(variants)} cache_hits={sum(a['cache_hit'] for a in attempts)}/{expected} selected={completion['selected_encoder']}")
+    print(result["selection"].to_string(index=False), flush=True)
+    return {**result, "attempts": attempts, "completion": completion}
+
+
+def verify_encoding_results(fast=False):
+    """Read-only, no model or VIF fits. Reconstruct all exports from strict units."""
+    frame, folds, base, identity = encoding_context(fast, recover=False)
+    completion = json.loads((base / "completion.json").read_text())
+    require(completion["status"] == "complete" and completion["identity"] == identity and completion["FAST"] is fast and
+            completion["population_rows"] == len(frame) and set(completion["results"]) == set(config.PHASE4_ENCODING_SCHEMAS), "Encoding completion/dependencies/mode")
+    plan = encoding_unit_plan(frame, folds, identity)
+    tables, units = [], []
+    for item, candidate, fold, train, validation in plan:
+        unit = encoding_unit_read(base, item)
+        require(unit is not None, "Missing/invalid encoding CV unit; resume run")
+        validate_encoding_cv_unit(unit, candidate, fold, train, validation, frame)
+        tables.append(unit); units.append(item)
+    for variant in ("numeric_reference", *config.PHASE4_ENCODING_CANDIDATES):
+        item = dict(identity, unit="vif/" + variant)
+        unit = encoding_unit_read(base, item)
+        require(unit is not None, "Missing/invalid VIF unit; resume run")
+        validate_encoding_vif(unit["vif"], variant, len(frame))
+        tables.append(unit); units.append(item)
+    require(completion["expected_cv_units"] == len(plan) and completion["expected_vif_units"] == len(units) - len(plan) and
+            completion["expected_units"] == len(units) and
+            [(a["unit"], a["key"]) for a in completion["attempts"]] == [(u["unit"], fingerprint(u)) for u in units], "Complete manifest-derived unit accounting")
+    result = assemble_encoding(tables, fast)
+    for name, table in result.items():
+        path = base / "results" / f"tabular_encoding_{name}.csv"
+        require(sha256_file(path) == completion["results"][name]["sha256"] and
+                encoding_scientific_digest(table) == completion["results"][name]["science"], "Encoding export/cache equivalence")
+        if not fast:
+            require(sha256_file(config.RESULTS_DIR / path.name) == completion["results"][name]["official_sha256"], "Official encoding artifact changed")
+    require(completion["selected_encoder"] == result["selection"].loc[result["selection"].selected, "candidate"].tolist(), "Encoding choice consistency")
+    print(f"ENCODING_VERIFY_PASS mode={'smoke' if fast else 'full'} cv={len(plan)} vif={len(units)-len(plan)} no_refits=True", flush=True)
+    return {**result, "completion": completion}
+
+
+def encoding_status(fast=False):
+    frame, folds, base, identity = encoding_context(fast, recover=False)
+    plan = [p[0] for p in encoding_unit_plan(frame, folds, identity)] + [dict(identity, unit="vif/" + v) for v in ("numeric_reference", *config.PHASE4_ENCODING_CANDIDATES)]
+    valid = sum(encoding_unit_read(base, item) is not None for item in plan)
+    print(f"ENCODING_STATUS mode={'smoke' if fast else 'full'} valid_units={valid}/{len(plan)} cv_required={len(config.PHASE4_ENCODING_CANDIDATES)*folds.nunique()} vif_required={len(plan)-len(config.PHASE4_ENCODING_CANDIDATES)*folds.nunique()}")
+    return valid, len(plan)
+
+
+def run_encoding_verification():
+    """Executable targeted tests and genuine isolated 2,000-row smoke only."""
+    import contextlib
+    import shutil
+    from unittest import mock
+    root, results = config.ROOT, config.RESULTS_DIR
+    base = config.PROCESSED_DIR / "fast/phase4/review_fixes" / ("encoding_verification_" + str(time.time_ns()))
+    base.mkdir(parents=True)
+    tracked = subprocess.check_output(["git", "ls-files"], cwd=root, text=True).splitlines()
+    protected = {root / p for p in tracked if p != "results/tabular_phase4_verification.csv"}
+    protected.update(p for p in (config.PROCESSED_DIR / "full").rglob("*") if p.is_file())
+    snapshot = {str(p.relative_to(root)): {"sha256": sha256_file(p), "mtime_ns": p.stat().st_mtime_ns} for p in protected if p.is_file()}
+    write_json(base / "preservation.json", snapshot)
+    prefix = (results / "tabular_phase4_verification.csv").read_bytes()
+    records = []
+    def check(name, action, evidence):
+        start = time.perf_counter(); action()
+        records.append({"check": "4B1_" + name + "__" + base.name.rsplit("_", 1)[1], "status": "PASS", "seconds": time.perf_counter() - start, "evidence": evidence})
+        write_json(base / "checks.json", {"status": "RUNNING", "records": records})
+        print("PASS 4B1_" + name, flush=True)
+    def rejects(action, kind=SafetyContractViolation):
+        try: action()
+        except kind: return
+        raise AssertionError("Expected " + kind.__name__)
+    def synthetic():
+        X = pd.DataFrame({"intent_grade": ["a", "b", "c", "a", "b", "d", "a"]})
+        binary = BinaryEncoder().fit(X)
+        require(binary.transform(X).shape[1] == 3 and np.array_equal(binary.transform(pd.DataFrame({"intent_grade": ["unseen"]})), [[0, 0, 0]]), "Binary K+1 width/unseen")
+        require(np.array_equal(binary.transform(X), BinaryEncoder().fit(X.iloc[::-1]).transform(X)), "Binary row-order independence")
+        frequency = FrequencyEncoder().fit(X)
+        require(frequency.transform(X)[0, 0] == 3/7 and frequency.transform(pd.DataFrame({"intent_grade": ["unseen"]}))[0, 0] == 0, "Frequency train relative/unseen")
+        toy = pd.DataFrame({"loan_intent": np.tile(["a", "b", "c", "d"], 20)})
+        y = pd.Series(np.random.default_rng(42).integers(0, 2, len(toy)), index=toy.index)
+        def target(): return TargetEncoder(target_type="binary", smooth="auto", cv=5, shuffle=True, random_state=42)
+        model = target(); oof = model.fit_transform(toy, y)
+        require(np.any(oof != target().fit(toy, y).transform(toy)), "Controlled target cross-fit must differ")
+        new = pd.DataFrame({"loan_intent": ["a", "unseen"]})
+        np.testing.assert_array_equal(model.transform(new), target().fit(toy, y).transform(new))
+        np.testing.assert_array_equal(oof, target().fit_transform(toy, y))
+        require(model.transform(new)[1, 0] == y.mean(), "Target unknown uses global train mean")
+        for kind in ("E1", "E2", "E3", "E4", "E5"):
+            train = EncodingFeatures("F1").fit_transform(pd.DataFrame({"loan_intent": np.tile(["a", "b", "c", "d"], 20), "loan_grade": np.tile(["A", "B"], 40)}))
+            validation = EncodingFeatures("F1").fit_transform(pd.DataFrame({"loan_intent": ["unseen"], "loan_grade": ["G"]}, index=[1000]))
+            encoder = CategoricalEncoding(kind); matrix = encoder.fit_transform(train, y)
+            encoded = encoder.transform(validation)
+            require(np.isfinite(encoded.data if sparse.issparse(encoded) else encoded).all(), "Unknown category produced NaN")
+            if kind == "E2":
+                raw = encoder.parts_[0][2].transform(validation[encoder.parts_[0][0]])
+                require(raw[0, 0] == -1 and raw[0, 1] == 6, "Ordinal unseen=-1/explicit grade A-G")
+        grid = pd.DataFrame([(i, g) for i in "abcdef" for g in "ABCDEFG"], columns=["loan_intent", "loan_grade"])
+        rng = np.random.default_rng(42)
+        for c in config.CREDIT_NUMERIC: grid[c] = rng.normal(size=len(grid))
+        grid[config.CREDIT_TARGET] = np.arange(len(grid)) % 2
+        vif, diagnostic = encoding_vif_unit(grid, grid[list(config.CREDIT_NUMERIC)], "F1-E2")
+        require(float(diagnostic.value.iloc[0]) == 0 and np.isposinf(vif.loc[vif.column.eq("intent_grade"), "vif"]).all(), "Ordinal structural linear dependency/VIF infinity")
+    check("encoders_target_crossfit", synthetic, "Binary ceil(log2(K+1)), lexical/row-order-independent mapping, unknown zeros; Frequency relative train counts/unknown zero; Target synthetic OOF-vs-full difference, full mapping on new data, deterministic repeat and unknown mean; all encoder unknowns finite; Ordinal explicit A-G and 42-combination linear dependency/infinite VIF")
+    def selection_contract():
+        cv = pd.DataFrame([{"candidate": c, "fold": f, "f1_macro": .795 if i == 0 else .8, "status": "valid", "reason": ""}
+                           for i, c in enumerate(config.PHASE4_ENCODING_CANDIDATES) for f in range(1, 6)])
+        require(select_encoding(cv).loc[lambda x: x.selected, "candidate"].tolist() == ["F0-E1"], "Inclusive 0.005 simplicity boundary")
+        cv.loc[cv.candidate.eq("F0-E1"), "f1_macro"] = np.nextafter(.8 - .005, -np.inf)
+        require(select_encoding(cv).loc[lambda x: x.selected, "candidate"].tolist() == ["F0-E2"], "Unrounded boundary")
+        cv.f1_macro = .8
+        require(select_encoding(cv).loc[lambda x: x.selected, "candidate"].tolist() == ["F0-E1"], "Exact tie order")
+        cv.loc[cv.candidate.eq("F1-E3") & cv.fold.eq(2), ["f1_macro", "status", "reason"]] = [np.nan, "invalid", "eligible fixture"]
+        selected = select_encoding(cv).set_index("candidate")
+        require(not selected.loc["F1-E3", "accepted"] and pd.isna(selected.loc["F1-E3", "mean_f1"]), "No surviving-fold average")
+        require(not select_encoding(cv, True).selected.any() and not select_encoding(cv, True).accepted.any(), "No smoke acceptance")
+        rejects(lambda: select_encoding(cv.iloc[:-1]))
+        cv.loc[cv.candidate.eq("F0-E1") & cv.fold.eq(1), ["f1_macro", "status", "reason"]] = [np.nan, "invalid", "default fixture"]
+        rejects(lambda: select_encoding(cv))
+        frame, _ = load_development(); X = frame.iloc[:30].drop(columns=config.CREDIT_TARGET); y = frame.iloc[:30][config.CREDIT_TARGET]
+        class Broken:
+            def __init__(self, error): self.error = error
+            def fit(self, *args): raise self.error
+        for error in (SafetyContractViolation("leakage fixture"), MemoryError("OOM fixture"), OSError("I/O fixture")):
+            rejects(lambda e=error: candidate_predictions(Broken(e), X.iloc[:20], y.iloc[:20], X.iloc[20:]), type(error))
+        rejects(lambda: candidate_predictions(Broken(ValueError("estimator")), X.iloc[:20], y.iloc[:20].iloc[::-1], X.iloc[20:]))
+    check("G01_selection_safety", selection_contract, "All seven in exact order; inclusive/unrounded boundary, exact tie, candidate exclusion, failed default, incomplete folds; smoke never accepted/selected; leakage/alignment/OOM/I-O propagate")
+    # Short ignored root avoids legacy Windows MAX_PATH for 64-character keys.
+    clone = config.PROCESSED_DIR / ("e46_" + hex(time.time_ns())[-10:])
+    for name in ("src/config.py", "src/tabular.py", "data/processed/full/credit_development.csv", "data/processed/full/credit_development.csv.meta.json", "data/processed/credit_cv_folds.csv", "data/processed/credit_split.csv"):
+        path = clone / name; path.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(root / name, path)
+    for name in config.PHASE4_SCIENTIFIC_RESULTS:
+        path = clone / "results" / name; path.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(results / name, path)
+    @contextlib.contextmanager
+    def fixture():
+        with mock.patch.multiple(config, ROOT=clone, PROCESSED_DIR=clone / "data/processed", RESULTS_DIR=clone / "results"):
+            yield
+    def smoke():
+        with fixture():
+            first = run_encoding_review(True)
+            second = run_encoding_review(True)
+            require(all(a["cache_hit"] for a in second["attempts"]) and all(not a["cache_hit"] for a in first["attempts"]), "Actual cold/warm unit counts")
+            for name in config.PHASE4_ENCODING_SCHEMAS:
+                require(encoding_scientific_digest(first[name]) == encoding_scientific_digest(second[name]), "Cached smoke science differs: " + name)
+            third = run_encoding_review(True, use_cache=False)
+            for name in config.PHASE4_ENCODING_SCHEMAS:
+                require(encoding_scientific_digest(first[name]) == encoding_scientific_digest(third[name]), "Fresh deterministic smoke differs: " + name)
+            frame, folds, directory, identity = encoding_context(True)
+            item = encoding_unit_plan(frame, folds, identity)[0][0]
+            path = directory / "units" / fingerprint(item) / "cv.csv"
+            atomic_bytes(path, path.read_bytes() + b" ")
+            rejects(lambda: verify_encoding_results(True))
+            recovered = run_encoding_review(True)
+            require(sum(a["cache_hit"] for a in recovered["attempts"]) == len(recovered["attempts"]) - 1, "Corrupt unit not selectively recovered")
+            meta_path = path.parent / "meta.json"; saved = meta_path.read_bytes()
+            changed = json.loads(saved); changed["identity"]["SEED"] = -1; write_json(meta_path, changed)
+            require(encoding_unit_read(directory, item) is None, "Cache dependency mismatch reused")
+            atomic_bytes(meta_path, saved)
+            with mock.patch.object(sys.modules[__name__], "encoding_pipeline", side_effect=AssertionError("Verifier refit")), \
+                 mock.patch.object(sys.modules[__name__], "encoding_vif_unit", side_effect=AssertionError("Verifier recalculated VIF")):
+                verified = verify_encoding_results(True)
+            require(not verified["selection"].selected.any() and not (config.PROCESSED_DIR / "full/phase4/encoding").exists(), "Smoke/full isolation")
+            require(all(not (config.RESULTS_DIR / Path(p).name).exists() for p in config.PHASE4_ENCODING_RESULTS), "Smoke wrote official results")
+            require(encoding_scientific_digest(encoding_vif_summaries(verified["vif"]).assign(value=lambda x: x.value.map(str))) ==
+                    encoding_scientific_digest(verified["diagnostics"].loc[verified["diagnostics"].diagnostic.str.startswith("vif_")].reset_index(drop=True)), "VIF summary source consistency")
+            # Exercise an eligible failure through the real fit/predict wrapper,
+            # persistence and G-01 accounting, not just a synthetic selection row.
+            _, candidate, fold, train, validation = encoding_unit_plan(frame, folds, identity)[-1]
+            pipeline = encoding_pipeline(candidate)
+            def fail(*args, **kwargs): raise ValueError("eligible encoding fixture")
+            pipeline.fit = fail
+            with mock.patch.object(sys.modules[__name__], "encoding_pipeline", return_value=pipeline):
+                failed = encoding_cv_unit(frame, train, validation, candidate, fold)
+            validate_encoding_cv_unit(failed, candidate, fold, train, validation, frame)
+            failure_item = dict(identity, unit=f"cv/{candidate}/{fold}", train_ids=fingerprint(train.index.tolist()), validation_ids=fingerprint(validation.index.tolist()))
+            encoding_unit_write(directory / "failure_case", failure_item, failed)
+            restored = encoding_unit_read(directory / "failure_case", failure_item)
+            require(restored is not None, "Terminal failure cache missing")
+            validate_encoding_cv_unit(restored, candidate, fold, train, validation, frame)
+            cv = verified["cv"].copy()
+            mask = cv.candidate.eq(candidate) & cv.fold.eq(fold)
+            cv = pd.concat([cv.loc[~mask], failed["cv"]], ignore_index=True)
+            require(pd.isna(select_encoding(cv, True).set_index("candidate").loc[candidate, "mean_f1"]), "Actual failure averaged surviving folds")
+            # Both dynamic empty-branch cases use the real pipeline.
+            X = frame.drop(columns=config.CREDIT_TARGET)
+            for columns in (list(config.CREDIT_NUMERIC), list(config.CREDIT_CATEGORICAL)):
+                a, b = X.loc[train.index, columns], X.loc[validation.index, columns]
+                candidate_predictions(encoding_pipeline("F1-E3"), a, frame.loc[a.index, config.CREDIT_TARGET], b)
+    check("isolated_smoke_cache_vif", smoke, "REAL 2000-row smoke: all 35 CV + eight descriptive variants; exact cached and fresh deterministic repeats, all seven candidates; cold/warm and selective corruption recovery counts; dependency tampering rejected; read-only verifier cannot fit; VIF summary recomputed from per-column table; no official/full outputs")
+    for name, state in snapshot.items():
+        path = root / name
+        require(sha256_file(path) == state["sha256"] and path.stat().st_mtime_ns == state["mtime_ns"], "Protected artifact changed: " + name)
+    require((results / "tabular_phase4_verification.csv").read_bytes() == prefix, "Old verification evidence changed")
+    for name in config.PHASE4_SCIENTIFIC_RESULTS: scientific_result_identity(results / name, exact=True)
+    evidence = {"status": "PASS", "section": "4.6", "design": "V3.6", "full_experiment_run": False,
+                "protected_files": len(snapshot), "records": records, "fixture": str(clone.relative_to(root))}
+    write_json(base / "checks.json", evidence)
+    atomic_bytes(results / "tabular_phase4_verification.csv", prefix + pd.DataFrame(records).to_csv(index=False, header=False, lineterminator="\n").encode())
+    print("ENCODING_TESTS_PASS " + str(base.relative_to(root)) + "; full experiment pending student", flush=True)
+    return evidence
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
@@ -3471,8 +4249,26 @@ if __name__ == "__main__":
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--outlier", action="store_true", help="Section 4.4 only")
     parser.add_argument("--scaling", action="store_true", help="Section 4.5 only; explicit --smoke or --full")
+    parser.add_argument("--encoding", action="store_true", help="Section 4.6 only; explicit --smoke or --full")
+    parser.add_argument("--status", action="store_true", help="Section 4.6 cache status; no model fits")
+    parser.add_argument("--test-encoding", action="store_true", help="Isolated Section 4.6 targeted/smoke verification")
     parser.add_argument("--smoke", action="store_true", help="Provisional 2,000-row Phase 4 experiment")
     arguments = parser.parse_args()
+    if arguments.test_encoding:
+        run_encoding_verification()
+        sys.exit(0)
+    if arguments.encoding:
+        if arguments.smoke == arguments.full or arguments.scaling or arguments.outlier:
+            parser.error("--encoding requires exactly one of --smoke or --full and no other section")
+        if arguments.status:
+            encoding_status(arguments.smoke)
+        elif arguments.verify:
+            verify_encoding_results(arguments.smoke)
+        else:
+            run_encoding_review(arguments.smoke)
+        sys.exit(0)
+    if arguments.status:
+        parser.error("--status requires --encoding")
     if arguments.smoke and not arguments.scaling:
         parser.error("--smoke is supported with --scaling; no full experiment was started")
     if arguments.scaling and arguments.outlier:

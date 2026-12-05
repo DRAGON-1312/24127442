@@ -1,0 +1,595 @@
+fold,candidate,diagnostic,attribute,value
+1,F0-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+1,F0-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+1,F0-E1,train_n_categories,person_home_ownership,4
+1,F0-E1,validation_unseen_rows,person_home_ownership,0
+1,F0-E1,train_n_categories,loan_intent,6
+1,F0-E1,validation_unseen_rows,loan_intent,0
+1,F0-E1,train_n_categories,loan_grade,7
+1,F0-E1,validation_unseen_rows,loan_grade,0
+1,F0-E1,train_n_categories,cb_person_default_on_file,2
+1,F0-E1,validation_unseen_rows,cb_person_default_on_file,0
+1,F0-E1,validation_any_unseen_rows,,0
+1,F0-E1,fit_ids_sha256,,acdbed5762254c1327d7b08720008a2c9d03f0d06a4e5c731779fb822914439f
+1,F0-E1,validation_ids_sha256,,561d7e3b5124b6a71dbf60a5329171cea64974d0aeb8741ce821aa635465eff7
+2,F0-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+2,F0-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+2,F0-E1,train_n_categories,person_home_ownership,4
+2,F0-E1,validation_unseen_rows,person_home_ownership,0
+2,F0-E1,train_n_categories,loan_intent,6
+2,F0-E1,validation_unseen_rows,loan_intent,0
+2,F0-E1,train_n_categories,loan_grade,7
+2,F0-E1,validation_unseen_rows,loan_grade,0
+2,F0-E1,train_n_categories,cb_person_default_on_file,2
+2,F0-E1,validation_unseen_rows,cb_person_default_on_file,0
+2,F0-E1,validation_any_unseen_rows,,0
+2,F0-E1,fit_ids_sha256,,424351918250a16ab155d26b65fab10a8fb4f35ba1e1db839529ac7a8ffed4e3
+2,F0-E1,validation_ids_sha256,,645cb6dc43787426add30514b9bb61470e3c8e8dc5163e3be5643649d291ff5b
+3,F0-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+3,F0-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+3,F0-E1,train_n_categories,person_home_ownership,4
+3,F0-E1,validation_unseen_rows,person_home_ownership,0
+3,F0-E1,train_n_categories,loan_intent,6
+3,F0-E1,validation_unseen_rows,loan_intent,0
+3,F0-E1,train_n_categories,loan_grade,7
+3,F0-E1,validation_unseen_rows,loan_grade,0
+3,F0-E1,train_n_categories,cb_person_default_on_file,2
+3,F0-E1,validation_unseen_rows,cb_person_default_on_file,0
+3,F0-E1,validation_any_unseen_rows,,0
+3,F0-E1,fit_ids_sha256,,a019d96956d0787f927561511cd137e62edd81a64d4bb9dcfe2f338868ea1336
+3,F0-E1,validation_ids_sha256,,280c7687fcb1f5d29731343d0b2acc804bd3b668f8a966e4fece4d747ddbdee4
+4,F0-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+4,F0-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+4,F0-E1,train_n_categories,person_home_ownership,4
+4,F0-E1,validation_unseen_rows,person_home_ownership,0
+4,F0-E1,train_n_categories,loan_intent,6
+4,F0-E1,validation_unseen_rows,loan_intent,0
+4,F0-E1,train_n_categories,loan_grade,7
+4,F0-E1,validation_unseen_rows,loan_grade,0
+4,F0-E1,train_n_categories,cb_person_default_on_file,2
+4,F0-E1,validation_unseen_rows,cb_person_default_on_file,0
+4,F0-E1,validation_any_unseen_rows,,0
+4,F0-E1,fit_ids_sha256,,31a6dffae15c911f784b2e558e5510428420430cff3a5f8fef30ad1d81627850
+4,F0-E1,validation_ids_sha256,,6ec5019e44ff9a4e06acc6f28870a1a2e66914ab53118cebd8aae2538648a8ef
+5,F0-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+5,F0-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+5,F0-E1,train_n_categories,person_home_ownership,4
+5,F0-E1,validation_unseen_rows,person_home_ownership,0
+5,F0-E1,train_n_categories,loan_intent,6
+5,F0-E1,validation_unseen_rows,loan_intent,0
+5,F0-E1,train_n_categories,loan_grade,7
+5,F0-E1,validation_unseen_rows,loan_grade,0
+5,F0-E1,train_n_categories,cb_person_default_on_file,2
+5,F0-E1,validation_unseen_rows,cb_person_default_on_file,0
+5,F0-E1,validation_any_unseen_rows,,0
+5,F0-E1,fit_ids_sha256,,c57db07f11288e2979aa5921e8725068f823d9e4fc01ddbcc942093e4d79e4de
+5,F0-E1,validation_ids_sha256,,c141d9bdc043b3e50297a2500d8cdc9bc24e8dee919945a313ecdff01a3e8cb9
+1,F0-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+1,F0-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+1,F0-E2,train_n_categories,person_home_ownership,4
+1,F0-E2,validation_unseen_rows,person_home_ownership,0
+1,F0-E2,train_n_categories,loan_intent,6
+1,F0-E2,validation_unseen_rows,loan_intent,0
+1,F0-E2,train_n_categories,loan_grade,7
+1,F0-E2,validation_unseen_rows,loan_grade,0
+1,F0-E2,train_n_categories,cb_person_default_on_file,2
+1,F0-E2,validation_unseen_rows,cb_person_default_on_file,0
+1,F0-E2,validation_any_unseen_rows,,0
+1,F0-E2,fit_ids_sha256,,acdbed5762254c1327d7b08720008a2c9d03f0d06a4e5c731779fb822914439f
+1,F0-E2,validation_ids_sha256,,561d7e3b5124b6a71dbf60a5329171cea64974d0aeb8741ce821aa635465eff7
+2,F0-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+2,F0-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+2,F0-E2,train_n_categories,person_home_ownership,4
+2,F0-E2,validation_unseen_rows,person_home_ownership,0
+2,F0-E2,train_n_categories,loan_intent,6
+2,F0-E2,validation_unseen_rows,loan_intent,0
+2,F0-E2,train_n_categories,loan_grade,7
+2,F0-E2,validation_unseen_rows,loan_grade,0
+2,F0-E2,train_n_categories,cb_person_default_on_file,2
+2,F0-E2,validation_unseen_rows,cb_person_default_on_file,0
+2,F0-E2,validation_any_unseen_rows,,0
+2,F0-E2,fit_ids_sha256,,424351918250a16ab155d26b65fab10a8fb4f35ba1e1db839529ac7a8ffed4e3
+2,F0-E2,validation_ids_sha256,,645cb6dc43787426add30514b9bb61470e3c8e8dc5163e3be5643649d291ff5b
+3,F0-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+3,F0-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+3,F0-E2,train_n_categories,person_home_ownership,4
+3,F0-E2,validation_unseen_rows,person_home_ownership,0
+3,F0-E2,train_n_categories,loan_intent,6
+3,F0-E2,validation_unseen_rows,loan_intent,0
+3,F0-E2,train_n_categories,loan_grade,7
+3,F0-E2,validation_unseen_rows,loan_grade,0
+3,F0-E2,train_n_categories,cb_person_default_on_file,2
+3,F0-E2,validation_unseen_rows,cb_person_default_on_file,0
+3,F0-E2,validation_any_unseen_rows,,0
+3,F0-E2,fit_ids_sha256,,a019d96956d0787f927561511cd137e62edd81a64d4bb9dcfe2f338868ea1336
+3,F0-E2,validation_ids_sha256,,280c7687fcb1f5d29731343d0b2acc804bd3b668f8a966e4fece4d747ddbdee4
+4,F0-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+4,F0-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+4,F0-E2,train_n_categories,person_home_ownership,4
+4,F0-E2,validation_unseen_rows,person_home_ownership,0
+4,F0-E2,train_n_categories,loan_intent,6
+4,F0-E2,validation_unseen_rows,loan_intent,0
+4,F0-E2,train_n_categories,loan_grade,7
+4,F0-E2,validation_unseen_rows,loan_grade,0
+4,F0-E2,train_n_categories,cb_person_default_on_file,2
+4,F0-E2,validation_unseen_rows,cb_person_default_on_file,0
+4,F0-E2,validation_any_unseen_rows,,0
+4,F0-E2,fit_ids_sha256,,31a6dffae15c911f784b2e558e5510428420430cff3a5f8fef30ad1d81627850
+4,F0-E2,validation_ids_sha256,,6ec5019e44ff9a4e06acc6f28870a1a2e66914ab53118cebd8aae2538648a8ef
+5,F0-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+5,F0-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file""]"
+5,F0-E2,train_n_categories,person_home_ownership,4
+5,F0-E2,validation_unseen_rows,person_home_ownership,0
+5,F0-E2,train_n_categories,loan_intent,6
+5,F0-E2,validation_unseen_rows,loan_intent,0
+5,F0-E2,train_n_categories,loan_grade,7
+5,F0-E2,validation_unseen_rows,loan_grade,0
+5,F0-E2,train_n_categories,cb_person_default_on_file,2
+5,F0-E2,validation_unseen_rows,cb_person_default_on_file,0
+5,F0-E2,validation_any_unseen_rows,,0
+5,F0-E2,fit_ids_sha256,,c57db07f11288e2979aa5921e8725068f823d9e4fc01ddbcc942093e4d79e4de
+5,F0-E2,validation_ids_sha256,,c141d9bdc043b3e50297a2500d8cdc9bc24e8dee919945a313ecdff01a3e8cb9
+1,F1-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+1,F1-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+1,F1-E1,train_n_categories,person_home_ownership,4
+1,F1-E1,validation_unseen_rows,person_home_ownership,0
+1,F1-E1,train_n_categories,loan_intent,6
+1,F1-E1,validation_unseen_rows,loan_intent,0
+1,F1-E1,train_n_categories,loan_grade,7
+1,F1-E1,validation_unseen_rows,loan_grade,0
+1,F1-E1,train_n_categories,cb_person_default_on_file,2
+1,F1-E1,validation_unseen_rows,cb_person_default_on_file,0
+1,F1-E1,train_n_categories,intent_grade,42
+1,F1-E1,validation_unseen_rows,intent_grade,0
+1,F1-E1,validation_any_unseen_rows,,0
+1,F1-E1,fit_ids_sha256,,acdbed5762254c1327d7b08720008a2c9d03f0d06a4e5c731779fb822914439f
+1,F1-E1,validation_ids_sha256,,561d7e3b5124b6a71dbf60a5329171cea64974d0aeb8741ce821aa635465eff7
+1,F1-E1,infrequent_combinations,intent_grade,18
+2,F1-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+2,F1-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+2,F1-E1,train_n_categories,person_home_ownership,4
+2,F1-E1,validation_unseen_rows,person_home_ownership,0
+2,F1-E1,train_n_categories,loan_intent,6
+2,F1-E1,validation_unseen_rows,loan_intent,0
+2,F1-E1,train_n_categories,loan_grade,7
+2,F1-E1,validation_unseen_rows,loan_grade,0
+2,F1-E1,train_n_categories,cb_person_default_on_file,2
+2,F1-E1,validation_unseen_rows,cb_person_default_on_file,0
+2,F1-E1,train_n_categories,intent_grade,42
+2,F1-E1,validation_unseen_rows,intent_grade,0
+2,F1-E1,validation_any_unseen_rows,,0
+2,F1-E1,fit_ids_sha256,,424351918250a16ab155d26b65fab10a8fb4f35ba1e1db839529ac7a8ffed4e3
+2,F1-E1,validation_ids_sha256,,645cb6dc43787426add30514b9bb61470e3c8e8dc5163e3be5643649d291ff5b
+2,F1-E1,infrequent_combinations,intent_grade,18
+3,F1-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+3,F1-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+3,F1-E1,train_n_categories,person_home_ownership,4
+3,F1-E1,validation_unseen_rows,person_home_ownership,0
+3,F1-E1,train_n_categories,loan_intent,6
+3,F1-E1,validation_unseen_rows,loan_intent,0
+3,F1-E1,train_n_categories,loan_grade,7
+3,F1-E1,validation_unseen_rows,loan_grade,0
+3,F1-E1,train_n_categories,cb_person_default_on_file,2
+3,F1-E1,validation_unseen_rows,cb_person_default_on_file,0
+3,F1-E1,train_n_categories,intent_grade,42
+3,F1-E1,validation_unseen_rows,intent_grade,0
+3,F1-E1,validation_any_unseen_rows,,0
+3,F1-E1,fit_ids_sha256,,a019d96956d0787f927561511cd137e62edd81a64d4bb9dcfe2f338868ea1336
+3,F1-E1,validation_ids_sha256,,280c7687fcb1f5d29731343d0b2acc804bd3b668f8a966e4fece4d747ddbdee4
+3,F1-E1,infrequent_combinations,intent_grade,18
+4,F1-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+4,F1-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+4,F1-E1,train_n_categories,person_home_ownership,4
+4,F1-E1,validation_unseen_rows,person_home_ownership,0
+4,F1-E1,train_n_categories,loan_intent,6
+4,F1-E1,validation_unseen_rows,loan_intent,0
+4,F1-E1,train_n_categories,loan_grade,7
+4,F1-E1,validation_unseen_rows,loan_grade,0
+4,F1-E1,train_n_categories,cb_person_default_on_file,2
+4,F1-E1,validation_unseen_rows,cb_person_default_on_file,0
+4,F1-E1,train_n_categories,intent_grade,42
+4,F1-E1,validation_unseen_rows,intent_grade,0
+4,F1-E1,validation_any_unseen_rows,,0
+4,F1-E1,fit_ids_sha256,,31a6dffae15c911f784b2e558e5510428420430cff3a5f8fef30ad1d81627850
+4,F1-E1,validation_ids_sha256,,6ec5019e44ff9a4e06acc6f28870a1a2e66914ab53118cebd8aae2538648a8ef
+4,F1-E1,infrequent_combinations,intent_grade,18
+5,F1-E1,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+5,F1-E1,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+5,F1-E1,train_n_categories,person_home_ownership,4
+5,F1-E1,validation_unseen_rows,person_home_ownership,0
+5,F1-E1,train_n_categories,loan_intent,6
+5,F1-E1,validation_unseen_rows,loan_intent,0
+5,F1-E1,train_n_categories,loan_grade,7
+5,F1-E1,validation_unseen_rows,loan_grade,0
+5,F1-E1,train_n_categories,cb_person_default_on_file,2
+5,F1-E1,validation_unseen_rows,cb_person_default_on_file,0
+5,F1-E1,train_n_categories,intent_grade,42
+5,F1-E1,validation_unseen_rows,intent_grade,0
+5,F1-E1,validation_any_unseen_rows,,0
+5,F1-E1,fit_ids_sha256,,c57db07f11288e2979aa5921e8725068f823d9e4fc01ddbcc942093e4d79e4de
+5,F1-E1,validation_ids_sha256,,c141d9bdc043b3e50297a2500d8cdc9bc24e8dee919945a313ecdff01a3e8cb9
+5,F1-E1,infrequent_combinations,intent_grade,18
+1,F1-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+1,F1-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+1,F1-E2,train_n_categories,person_home_ownership,4
+1,F1-E2,validation_unseen_rows,person_home_ownership,0
+1,F1-E2,train_n_categories,loan_intent,6
+1,F1-E2,validation_unseen_rows,loan_intent,0
+1,F1-E2,train_n_categories,loan_grade,7
+1,F1-E2,validation_unseen_rows,loan_grade,0
+1,F1-E2,train_n_categories,cb_person_default_on_file,2
+1,F1-E2,validation_unseen_rows,cb_person_default_on_file,0
+1,F1-E2,train_n_categories,intent_grade,42
+1,F1-E2,validation_unseen_rows,intent_grade,0
+1,F1-E2,validation_any_unseen_rows,,0
+1,F1-E2,fit_ids_sha256,,acdbed5762254c1327d7b08720008a2c9d03f0d06a4e5c731779fb822914439f
+1,F1-E2,validation_ids_sha256,,561d7e3b5124b6a71dbf60a5329171cea64974d0aeb8741ce821aa635465eff7
+2,F1-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+2,F1-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+2,F1-E2,train_n_categories,person_home_ownership,4
+2,F1-E2,validation_unseen_rows,person_home_ownership,0
+2,F1-E2,train_n_categories,loan_intent,6
+2,F1-E2,validation_unseen_rows,loan_intent,0
+2,F1-E2,train_n_categories,loan_grade,7
+2,F1-E2,validation_unseen_rows,loan_grade,0
+2,F1-E2,train_n_categories,cb_person_default_on_file,2
+2,F1-E2,validation_unseen_rows,cb_person_default_on_file,0
+2,F1-E2,train_n_categories,intent_grade,42
+2,F1-E2,validation_unseen_rows,intent_grade,0
+2,F1-E2,validation_any_unseen_rows,,0
+2,F1-E2,fit_ids_sha256,,424351918250a16ab155d26b65fab10a8fb4f35ba1e1db839529ac7a8ffed4e3
+2,F1-E2,validation_ids_sha256,,645cb6dc43787426add30514b9bb61470e3c8e8dc5163e3be5643649d291ff5b
+3,F1-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+3,F1-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+3,F1-E2,train_n_categories,person_home_ownership,4
+3,F1-E2,validation_unseen_rows,person_home_ownership,0
+3,F1-E2,train_n_categories,loan_intent,6
+3,F1-E2,validation_unseen_rows,loan_intent,0
+3,F1-E2,train_n_categories,loan_grade,7
+3,F1-E2,validation_unseen_rows,loan_grade,0
+3,F1-E2,train_n_categories,cb_person_default_on_file,2
+3,F1-E2,validation_unseen_rows,cb_person_default_on_file,0
+3,F1-E2,train_n_categories,intent_grade,42
+3,F1-E2,validation_unseen_rows,intent_grade,0
+3,F1-E2,validation_any_unseen_rows,,0
+3,F1-E2,fit_ids_sha256,,a019d96956d0787f927561511cd137e62edd81a64d4bb9dcfe2f338868ea1336
+3,F1-E2,validation_ids_sha256,,280c7687fcb1f5d29731343d0b2acc804bd3b668f8a966e4fece4d747ddbdee4
+4,F1-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+4,F1-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+4,F1-E2,train_n_categories,person_home_ownership,4
+4,F1-E2,validation_unseen_rows,person_home_ownership,0
+4,F1-E2,train_n_categories,loan_intent,6
+4,F1-E2,validation_unseen_rows,loan_intent,0
+4,F1-E2,train_n_categories,loan_grade,7
+4,F1-E2,validation_unseen_rows,loan_grade,0
+4,F1-E2,train_n_categories,cb_person_default_on_file,2
+4,F1-E2,validation_unseen_rows,cb_person_default_on_file,0
+4,F1-E2,train_n_categories,intent_grade,42
+4,F1-E2,validation_unseen_rows,intent_grade,0
+4,F1-E2,validation_any_unseen_rows,,0
+4,F1-E2,fit_ids_sha256,,31a6dffae15c911f784b2e558e5510428420430cff3a5f8fef30ad1d81627850
+4,F1-E2,validation_ids_sha256,,6ec5019e44ff9a4e06acc6f28870a1a2e66914ab53118cebd8aae2538648a8ef
+5,F1-E2,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+5,F1-E2,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+5,F1-E2,train_n_categories,person_home_ownership,4
+5,F1-E2,validation_unseen_rows,person_home_ownership,0
+5,F1-E2,train_n_categories,loan_intent,6
+5,F1-E2,validation_unseen_rows,loan_intent,0
+5,F1-E2,train_n_categories,loan_grade,7
+5,F1-E2,validation_unseen_rows,loan_grade,0
+5,F1-E2,train_n_categories,cb_person_default_on_file,2
+5,F1-E2,validation_unseen_rows,cb_person_default_on_file,0
+5,F1-E2,train_n_categories,intent_grade,42
+5,F1-E2,validation_unseen_rows,intent_grade,0
+5,F1-E2,validation_any_unseen_rows,,0
+5,F1-E2,fit_ids_sha256,,c57db07f11288e2979aa5921e8725068f823d9e4fc01ddbcc942093e4d79e4de
+5,F1-E2,validation_ids_sha256,,c141d9bdc043b3e50297a2500d8cdc9bc24e8dee919945a313ecdff01a3e8cb9
+1,F1-E5,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+1,F1-E5,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+1,F1-E5,train_n_categories,person_home_ownership,4
+1,F1-E5,validation_unseen_rows,person_home_ownership,0
+1,F1-E5,train_n_categories,loan_intent,6
+1,F1-E5,validation_unseen_rows,loan_intent,0
+1,F1-E5,train_n_categories,loan_grade,7
+1,F1-E5,validation_unseen_rows,loan_grade,0
+1,F1-E5,train_n_categories,cb_person_default_on_file,2
+1,F1-E5,validation_unseen_rows,cb_person_default_on_file,0
+1,F1-E5,train_n_categories,intent_grade,42
+1,F1-E5,validation_unseen_rows,intent_grade,0
+1,F1-E5,validation_any_unseen_rows,,0
+1,F1-E5,fit_ids_sha256,,acdbed5762254c1327d7b08720008a2c9d03f0d06a4e5c731779fb822914439f
+1,F1-E5,validation_ids_sha256,,561d7e3b5124b6a71dbf60a5329171cea64974d0aeb8741ce821aa635465eff7
+1,F1-E5,frequency_collision_groups,intent_grade,4
+2,F1-E5,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+2,F1-E5,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+2,F1-E5,train_n_categories,person_home_ownership,4
+2,F1-E5,validation_unseen_rows,person_home_ownership,0
+2,F1-E5,train_n_categories,loan_intent,6
+2,F1-E5,validation_unseen_rows,loan_intent,0
+2,F1-E5,train_n_categories,loan_grade,7
+2,F1-E5,validation_unseen_rows,loan_grade,0
+2,F1-E5,train_n_categories,cb_person_default_on_file,2
+2,F1-E5,validation_unseen_rows,cb_person_default_on_file,0
+2,F1-E5,train_n_categories,intent_grade,42
+2,F1-E5,validation_unseen_rows,intent_grade,0
+2,F1-E5,validation_any_unseen_rows,,0
+2,F1-E5,fit_ids_sha256,,424351918250a16ab155d26b65fab10a8fb4f35ba1e1db839529ac7a8ffed4e3
+2,F1-E5,validation_ids_sha256,,645cb6dc43787426add30514b9bb61470e3c8e8dc5163e3be5643649d291ff5b
+2,F1-E5,frequency_collision_groups,intent_grade,1
+3,F1-E5,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+3,F1-E5,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+3,F1-E5,train_n_categories,person_home_ownership,4
+3,F1-E5,validation_unseen_rows,person_home_ownership,0
+3,F1-E5,train_n_categories,loan_intent,6
+3,F1-E5,validation_unseen_rows,loan_intent,0
+3,F1-E5,train_n_categories,loan_grade,7
+3,F1-E5,validation_unseen_rows,loan_grade,0
+3,F1-E5,train_n_categories,cb_person_default_on_file,2
+3,F1-E5,validation_unseen_rows,cb_person_default_on_file,0
+3,F1-E5,train_n_categories,intent_grade,42
+3,F1-E5,validation_unseen_rows,intent_grade,0
+3,F1-E5,validation_any_unseen_rows,,0
+3,F1-E5,fit_ids_sha256,,a019d96956d0787f927561511cd137e62edd81a64d4bb9dcfe2f338868ea1336
+3,F1-E5,validation_ids_sha256,,280c7687fcb1f5d29731343d0b2acc804bd3b668f8a966e4fece4d747ddbdee4
+3,F1-E5,frequency_collision_groups,intent_grade,2
+4,F1-E5,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+4,F1-E5,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+4,F1-E5,train_n_categories,person_home_ownership,4
+4,F1-E5,validation_unseen_rows,person_home_ownership,0
+4,F1-E5,train_n_categories,loan_intent,6
+4,F1-E5,validation_unseen_rows,loan_intent,0
+4,F1-E5,train_n_categories,loan_grade,7
+4,F1-E5,validation_unseen_rows,loan_grade,0
+4,F1-E5,train_n_categories,cb_person_default_on_file,2
+4,F1-E5,validation_unseen_rows,cb_person_default_on_file,0
+4,F1-E5,train_n_categories,intent_grade,42
+4,F1-E5,validation_unseen_rows,intent_grade,0
+4,F1-E5,validation_any_unseen_rows,,0
+4,F1-E5,fit_ids_sha256,,31a6dffae15c911f784b2e558e5510428420430cff3a5f8fef30ad1d81627850
+4,F1-E5,validation_ids_sha256,,6ec5019e44ff9a4e06acc6f28870a1a2e66914ab53118cebd8aae2538648a8ef
+4,F1-E5,frequency_collision_groups,intent_grade,2
+5,F1-E5,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+5,F1-E5,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+5,F1-E5,train_n_categories,person_home_ownership,4
+5,F1-E5,validation_unseen_rows,person_home_ownership,0
+5,F1-E5,train_n_categories,loan_intent,6
+5,F1-E5,validation_unseen_rows,loan_intent,0
+5,F1-E5,train_n_categories,loan_grade,7
+5,F1-E5,validation_unseen_rows,loan_grade,0
+5,F1-E5,train_n_categories,cb_person_default_on_file,2
+5,F1-E5,validation_unseen_rows,cb_person_default_on_file,0
+5,F1-E5,train_n_categories,intent_grade,42
+5,F1-E5,validation_unseen_rows,intent_grade,0
+5,F1-E5,validation_any_unseen_rows,,0
+5,F1-E5,fit_ids_sha256,,c57db07f11288e2979aa5921e8725068f823d9e4fc01ddbcc942093e4d79e4de
+5,F1-E5,validation_ids_sha256,,c141d9bdc043b3e50297a2500d8cdc9bc24e8dee919945a313ecdff01a3e8cb9
+5,F1-E5,frequency_collision_groups,intent_grade,3
+1,F1-E4,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+1,F1-E4,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+1,F1-E4,train_n_categories,person_home_ownership,4
+1,F1-E4,validation_unseen_rows,person_home_ownership,0
+1,F1-E4,train_n_categories,loan_intent,6
+1,F1-E4,validation_unseen_rows,loan_intent,0
+1,F1-E4,train_n_categories,loan_grade,7
+1,F1-E4,validation_unseen_rows,loan_grade,0
+1,F1-E4,train_n_categories,cb_person_default_on_file,2
+1,F1-E4,validation_unseen_rows,cb_person_default_on_file,0
+1,F1-E4,train_n_categories,intent_grade,42
+1,F1-E4,validation_unseen_rows,intent_grade,0
+1,F1-E4,validation_any_unseen_rows,,0
+1,F1-E4,fit_ids_sha256,,acdbed5762254c1327d7b08720008a2c9d03f0d06a4e5c731779fb822914439f
+1,F1-E4,validation_ids_sha256,,561d7e3b5124b6a71dbf60a5329171cea64974d0aeb8741ce821aa635465eff7
+1,F1-E4,binary_n_cols,intent_grade,6
+2,F1-E4,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+2,F1-E4,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+2,F1-E4,train_n_categories,person_home_ownership,4
+2,F1-E4,validation_unseen_rows,person_home_ownership,0
+2,F1-E4,train_n_categories,loan_intent,6
+2,F1-E4,validation_unseen_rows,loan_intent,0
+2,F1-E4,train_n_categories,loan_grade,7
+2,F1-E4,validation_unseen_rows,loan_grade,0
+2,F1-E4,train_n_categories,cb_person_default_on_file,2
+2,F1-E4,validation_unseen_rows,cb_person_default_on_file,0
+2,F1-E4,train_n_categories,intent_grade,42
+2,F1-E4,validation_unseen_rows,intent_grade,0
+2,F1-E4,validation_any_unseen_rows,,0
+2,F1-E4,fit_ids_sha256,,424351918250a16ab155d26b65fab10a8fb4f35ba1e1db839529ac7a8ffed4e3
+2,F1-E4,validation_ids_sha256,,645cb6dc43787426add30514b9bb61470e3c8e8dc5163e3be5643649d291ff5b
+2,F1-E4,binary_n_cols,intent_grade,6
+3,F1-E4,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+3,F1-E4,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+3,F1-E4,train_n_categories,person_home_ownership,4
+3,F1-E4,validation_unseen_rows,person_home_ownership,0
+3,F1-E4,train_n_categories,loan_intent,6
+3,F1-E4,validation_unseen_rows,loan_intent,0
+3,F1-E4,train_n_categories,loan_grade,7
+3,F1-E4,validation_unseen_rows,loan_grade,0
+3,F1-E4,train_n_categories,cb_person_default_on_file,2
+3,F1-E4,validation_unseen_rows,cb_person_default_on_file,0
+3,F1-E4,train_n_categories,intent_grade,42
+3,F1-E4,validation_unseen_rows,intent_grade,0
+3,F1-E4,validation_any_unseen_rows,,0
+3,F1-E4,fit_ids_sha256,,a019d96956d0787f927561511cd137e62edd81a64d4bb9dcfe2f338868ea1336
+3,F1-E4,validation_ids_sha256,,280c7687fcb1f5d29731343d0b2acc804bd3b668f8a966e4fece4d747ddbdee4
+3,F1-E4,binary_n_cols,intent_grade,6
+4,F1-E4,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+4,F1-E4,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+4,F1-E4,train_n_categories,person_home_ownership,4
+4,F1-E4,validation_unseen_rows,person_home_ownership,0
+4,F1-E4,train_n_categories,loan_intent,6
+4,F1-E4,validation_unseen_rows,loan_intent,0
+4,F1-E4,train_n_categories,loan_grade,7
+4,F1-E4,validation_unseen_rows,loan_grade,0
+4,F1-E4,train_n_categories,cb_person_default_on_file,2
+4,F1-E4,validation_unseen_rows,cb_person_default_on_file,0
+4,F1-E4,train_n_categories,intent_grade,42
+4,F1-E4,validation_unseen_rows,intent_grade,0
+4,F1-E4,validation_any_unseen_rows,,0
+4,F1-E4,fit_ids_sha256,,31a6dffae15c911f784b2e558e5510428420430cff3a5f8fef30ad1d81627850
+4,F1-E4,validation_ids_sha256,,6ec5019e44ff9a4e06acc6f28870a1a2e66914ab53118cebd8aae2538648a8ef
+4,F1-E4,binary_n_cols,intent_grade,6
+5,F1-E4,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+5,F1-E4,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+5,F1-E4,train_n_categories,person_home_ownership,4
+5,F1-E4,validation_unseen_rows,person_home_ownership,0
+5,F1-E4,train_n_categories,loan_intent,6
+5,F1-E4,validation_unseen_rows,loan_intent,0
+5,F1-E4,train_n_categories,loan_grade,7
+5,F1-E4,validation_unseen_rows,loan_grade,0
+5,F1-E4,train_n_categories,cb_person_default_on_file,2
+5,F1-E4,validation_unseen_rows,cb_person_default_on_file,0
+5,F1-E4,train_n_categories,intent_grade,42
+5,F1-E4,validation_unseen_rows,intent_grade,0
+5,F1-E4,validation_any_unseen_rows,,0
+5,F1-E4,fit_ids_sha256,,c57db07f11288e2979aa5921e8725068f823d9e4fc01ddbcc942093e4d79e4de
+5,F1-E4,validation_ids_sha256,,c141d9bdc043b3e50297a2500d8cdc9bc24e8dee919945a313ecdff01a3e8cb9
+5,F1-E4,binary_n_cols,intent_grade,6
+1,F1-E3,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+1,F1-E3,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+1,F1-E3,train_n_categories,person_home_ownership,4
+1,F1-E3,validation_unseen_rows,person_home_ownership,0
+1,F1-E3,train_n_categories,loan_intent,6
+1,F1-E3,validation_unseen_rows,loan_intent,0
+1,F1-E3,train_n_categories,loan_grade,7
+1,F1-E3,validation_unseen_rows,loan_grade,0
+1,F1-E3,train_n_categories,cb_person_default_on_file,2
+1,F1-E3,validation_unseen_rows,cb_person_default_on_file,0
+1,F1-E3,train_n_categories,intent_grade,42
+1,F1-E3,validation_unseen_rows,intent_grade,0
+1,F1-E3,validation_any_unseen_rows,,0
+1,F1-E3,fit_ids_sha256,,acdbed5762254c1327d7b08720008a2c9d03f0d06a4e5c731779fb822914439f
+1,F1-E3,validation_ids_sha256,,561d7e3b5124b6a71dbf60a5329171cea64974d0aeb8741ce821aa635465eff7
+1,F1-E3,target_smallest_category,intent_grade,DEBTCONSOLIDATION_G
+1,F1-E3,target_n_c,DEBTCONSOLIDATION_G,5
+1,F1-E3,target_ybar_c,DEBTCONSOLIDATION_G,1.0
+1,F1-E3,target_zero_variance_categories,intent_grade,8
+1,F1-E3,target_crossfit_changed_values,intent_grade,20575
+2,F1-E3,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+2,F1-E3,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+2,F1-E3,train_n_categories,person_home_ownership,4
+2,F1-E3,validation_unseen_rows,person_home_ownership,0
+2,F1-E3,train_n_categories,loan_intent,6
+2,F1-E3,validation_unseen_rows,loan_intent,0
+2,F1-E3,train_n_categories,loan_grade,7
+2,F1-E3,validation_unseen_rows,loan_grade,0
+2,F1-E3,train_n_categories,cb_person_default_on_file,2
+2,F1-E3,validation_unseen_rows,cb_person_default_on_file,0
+2,F1-E3,train_n_categories,intent_grade,42
+2,F1-E3,validation_unseen_rows,intent_grade,0
+2,F1-E3,validation_any_unseen_rows,,0
+2,F1-E3,fit_ids_sha256,,424351918250a16ab155d26b65fab10a8fb4f35ba1e1db839529ac7a8ffed4e3
+2,F1-E3,validation_ids_sha256,,645cb6dc43787426add30514b9bb61470e3c8e8dc5163e3be5643649d291ff5b
+2,F1-E3,target_smallest_category,intent_grade,EDUCATION_G
+2,F1-E3,target_n_c,EDUCATION_G,4
+2,F1-E3,target_ybar_c,EDUCATION_G,1.0
+2,F1-E3,target_zero_variance_categories,intent_grade,8
+2,F1-E3,target_crossfit_changed_values,intent_grade,20576
+3,F1-E3,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+3,F1-E3,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+3,F1-E3,train_n_categories,person_home_ownership,4
+3,F1-E3,validation_unseen_rows,person_home_ownership,0
+3,F1-E3,train_n_categories,loan_intent,6
+3,F1-E3,validation_unseen_rows,loan_intent,0
+3,F1-E3,train_n_categories,loan_grade,7
+3,F1-E3,validation_unseen_rows,loan_grade,0
+3,F1-E3,train_n_categories,cb_person_default_on_file,2
+3,F1-E3,validation_unseen_rows,cb_person_default_on_file,0
+3,F1-E3,train_n_categories,intent_grade,42
+3,F1-E3,validation_unseen_rows,intent_grade,0
+3,F1-E3,validation_any_unseen_rows,,0
+3,F1-E3,fit_ids_sha256,,a019d96956d0787f927561511cd137e62edd81a64d4bb9dcfe2f338868ea1336
+3,F1-E3,validation_ids_sha256,,280c7687fcb1f5d29731343d0b2acc804bd3b668f8a966e4fece4d747ddbdee4
+3,F1-E3,target_smallest_category,intent_grade,DEBTCONSOLIDATION_G
+3,F1-E3,target_n_c,DEBTCONSOLIDATION_G,6
+3,F1-E3,target_ybar_c,DEBTCONSOLIDATION_G,1.0
+3,F1-E3,target_zero_variance_categories,intent_grade,8
+3,F1-E3,target_crossfit_changed_values,intent_grade,20584
+4,F1-E3,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+4,F1-E3,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+4,F1-E3,train_n_categories,person_home_ownership,4
+4,F1-E3,validation_unseen_rows,person_home_ownership,0
+4,F1-E3,train_n_categories,loan_intent,6
+4,F1-E3,validation_unseen_rows,loan_intent,0
+4,F1-E3,train_n_categories,loan_grade,7
+4,F1-E3,validation_unseen_rows,loan_grade,0
+4,F1-E3,train_n_categories,cb_person_default_on_file,2
+4,F1-E3,validation_unseen_rows,cb_person_default_on_file,0
+4,F1-E3,train_n_categories,intent_grade,42
+4,F1-E3,validation_unseen_rows,intent_grade,0
+4,F1-E3,validation_any_unseen_rows,,0
+4,F1-E3,fit_ids_sha256,,31a6dffae15c911f784b2e558e5510428420430cff3a5f8fef30ad1d81627850
+4,F1-E3,validation_ids_sha256,,6ec5019e44ff9a4e06acc6f28870a1a2e66914ab53118cebd8aae2538648a8ef
+4,F1-E3,target_smallest_category,intent_grade,DEBTCONSOLIDATION_G
+4,F1-E3,target_n_c,DEBTCONSOLIDATION_G,4
+4,F1-E3,target_ybar_c,DEBTCONSOLIDATION_G,1.0
+4,F1-E3,target_zero_variance_categories,intent_grade,8
+4,F1-E3,target_crossfit_changed_values,intent_grade,20586
+5,F1-E3,numeric_columns,,"[""person_age"", ""person_income"", ""person_emp_length"", ""loan_amnt"", ""loan_int_rate"", ""loan_percent_income"", ""cb_person_cred_hist_length""]"
+5,F1-E3,categorical_columns,,"[""person_home_ownership"", ""loan_intent"", ""loan_grade"", ""cb_person_default_on_file"", ""intent_grade""]"
+5,F1-E3,train_n_categories,person_home_ownership,4
+5,F1-E3,validation_unseen_rows,person_home_ownership,0
+5,F1-E3,train_n_categories,loan_intent,6
+5,F1-E3,validation_unseen_rows,loan_intent,0
+5,F1-E3,train_n_categories,loan_grade,7
+5,F1-E3,validation_unseen_rows,loan_grade,0
+5,F1-E3,train_n_categories,cb_person_default_on_file,2
+5,F1-E3,validation_unseen_rows,cb_person_default_on_file,0
+5,F1-E3,train_n_categories,intent_grade,42
+5,F1-E3,validation_unseen_rows,intent_grade,0
+5,F1-E3,validation_any_unseen_rows,,0
+5,F1-E3,fit_ids_sha256,,c57db07f11288e2979aa5921e8725068f823d9e4fc01ddbcc942093e4d79e4de
+5,F1-E3,validation_ids_sha256,,c141d9bdc043b3e50297a2500d8cdc9bc24e8dee919945a313ecdff01a3e8cb9
+5,F1-E3,target_smallest_category,intent_grade,EDUCATION_G
+5,F1-E3,target_n_c,EDUCATION_G,6
+5,F1-E3,target_ybar_c,EDUCATION_G,1.0
+5,F1-E3,target_zero_variance_categories,intent_grade,8
+5,F1-E3,target_crossfit_changed_values,intent_grade,20575
+descriptive,F1-E2,ordinal_intent_grade_max_residual,intent_grade,0.0
+descriptive,numeric_reference,vif_n_cols,,7.0
+descriptive,numeric_reference,vif_n_gt10,,0.0
+descriptive,numeric_reference,vif_n_inf,,0.0
+descriptive,numeric_reference,vif_max,,3.77214154284352
+descriptive,numeric_reference,vif_median,,2.026589510311038
+descriptive,F0-E1,vif_n_cols,,22.0
+descriptive,F0-E1,vif_n_gt10,,0.0
+descriptive,F0-E1,vif_n_inf,,0.0
+descriptive,F0-E1,vif_max,,5.6530477887183785
+descriptive,F0-E1,vif_median,,1.7680634641318271
+descriptive,F0-E2,vif_n_cols,,11.0
+descriptive,F0-E2,vif_n_gt10,,0.0
+descriptive,F0-E2,vif_n_inf,,0.0
+descriptive,F0-E2,vif_max,,5.259043601601505
+descriptive,F0-E2,vif_median,,2.1065785312644585
+descriptive,F1-E1,vif_n_cols,,46.0
+descriptive,F1-E1,vif_n_gt10,,35.0
+descriptive,F1-E1,vif_n_inf,,25.0
+descriptive,F1-E1,vif_max,,inf
+descriptive,F1-E1,vif_median,,inf
+descriptive,F1-E2,vif_n_cols,,12.0
+descriptive,F1-E2,vif_n_gt10,,3.0
+descriptive,F1-E2,vif_n_inf,,3.0
+descriptive,F1-E2,vif_max,,inf
+descriptive,F1-E2,vif_median,,2.9202217725403203
+descriptive,F1-E5,vif_n_cols,,23.0
+descriptive,F1-E5,vif_n_gt10,,4.0
+descriptive,F1-E5,vif_n_inf,,0.0
+descriptive,F1-E5,vif_max,,30.767417801942955
+descriptive,F1-E5,vif_median,,2.5382835173496634
+descriptive,F1-E4,vif_n_cols,,28.0
+descriptive,F1-E4,vif_n_gt10,,17.0
+descriptive,F1-E4,vif_n_inf,,17.0
+descriptive,F1-E4,vif_max,,inf
+descriptive,F1-E4,vif_median,,inf
+descriptive,F1-E3,vif_n_cols,,23.0
+descriptive,F1-E3,vif_n_gt10,,0.0
+descriptive,F1-E3,vif_n_inf,,0.0
+descriptive,F1-E3,vif_max,,8.245133404043354
+descriptive,F1-E3,vif_median,,2.0898825270451686
+1,F1_vs_F0,delta_best_F1_minus_best_F0,,0.016270704182792084
+2,F1_vs_F0,delta_best_F1_minus_best_F0,,0.021553713537607377
+3,F1_vs_F0,delta_best_F1_minus_best_F0,,0.02056465325289436
+4,F1_vs_F0,delta_best_F1_minus_best_F0,,0.018536060970898216
+5,F1_vs_F0,delta_best_F1_minus_best_F0,,0.02286224593750119
+summary,F1_vs_F0,n_folds_F1_wins,,5
+summary,F1_vs_F0,compared_F0_candidate,,F0-E1
+summary,F1_vs_F0,compared_F1_candidate,,F1-E3

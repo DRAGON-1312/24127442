@@ -20,7 +20,9 @@ stability are accepted under the approved profile-specific policy. Comprehensive
 cross-hardware numerical equivalence remains **NOT_CERTIFIED**; all 536 differences,
 including 76 KNN-related fields, remain disclosed. The Section 4.4 candidate-
 exclusion/schema gate **G-01 / OPEN_PRE_PHASE4B is RESOLVED** by the isolated
-verification documented below. Section 4.6 onward is not implemented or authorized here.
+verification documented below. Section 4.6 full execution and scientific verification are complete (F1-E1);
+scientific closeout is submitted for student acceptance;
+Section 4.7 onward is not implemented.
 
 ## Dữ liệu và phạm vi
 
@@ -593,7 +595,8 @@ bytes and mtimes; the original verification evidence is retained. Section 4.3
 is validated and loaded without rewriting accepted experiment artifacts.
 Native Linux numerical checks remain deferred to Phase 7 as previously recorded.
 Checkpoint 4A.2 is accepted at `038d144`; Section 4.5 was subsequently accepted
-at `2f456a3`. These are historical checkpoint records. Phase 4B remains unimplemented,
+at `2f456a3`. These are historical checkpoint records. Phase 4B was unimplemented at that checkpoint;
+Section 4.6 is now fully executed and verified below, pending closeout acceptance,
 and the former Section 4.4 `OPEN_PRE_PHASE4B` task is resolved by G-01 below.
 
 
@@ -604,8 +607,8 @@ Accepted baseline: 038d144089ac643f03e03c616dd7eccf37209244. Upstream MICE and
 Keep remain unchanged. Section 4.5 implements Standard, MinMax, Robust,
 Quantile-uniform, Quantile-normal and Rule with original F0 manifest folds,
 One-Hot and LogisticRegression(max_iter=2000, random_state=42). All Quantile
-branches use n_quantiles=1000, subsample=None, random_state=42. No library,
-holdout analysis or Section 4.6+ is introduced.
+branches use n_quantiles=1000, subsample=None, random_state=42. This historical checkpoint introduced no new library,
+holdout analysis or Section 4.6+ implementation.
 
 | Scaler | Full mean F1-macro | Fold sample SD | Gap to maximum |
 | --- | ---: | ---: | ---: |
@@ -702,7 +705,8 @@ completed valid entries remain reusable. Do not delete accepted caches.
 Phase 4A is officially accepted within the approved profile-specific scope.
 Native Linux numerical checks and whole-project runtime remain deferred to Phase 7.
 The Section 4.4 candidate-exclusion/schema conflict (`OPEN_PRE_PHASE4B`) is resolved by G-01 below;
-Section 4.6+ is unimplemented. No commit, push or publication is authorized here.
+Section 4.6 is now fully executed and verified below; Section 4.7+
+is unimplemented. No commit, push or publication is performed by this task.
 
 
 ## Phase 4A independent-review fixes (F1-F7)
@@ -1024,7 +1028,8 @@ scientific conclusions, immutable accepted CSVs and Phase 7 deferrals remain.
 
 **G-01 / OPEN_PRE_PHASE4B: RESOLVED.** The isolated full-mode exclusion branch
 is now verified. This supersedes the historical open-gate status and does not
-implement or authorize Section 4.6 or later sections.
+itself implement or authorize later sections. The subsequent student task authorizes
+Section 4.6 only; its completed full verification and submitted closeout are below.
 The original documentation-only closeout changed no runtime source, notebook,
 scientific result or existing verification artifact; G-01 is a subsequent scoped fix. The original closeout authored only README, the verification CSV and one new
 consolidated Markdown report; the approved evidence-publication follow-up is recorded below. Existing accepted runtime
@@ -1104,7 +1109,8 @@ fabricate one. The nine existing publication evidence/control files are unchange
 ## G-01 - OPEN_PRE_PHASE4B resolved under frozen V3.6
 
 **Verdict: PASS / RESOLVED.** This resolves only the mandatory Section 4.4 gate.
-Section 4.6 and later sections remain unimplemented. V3.6 is the authoritative
+At G-01 closure, Section 4.6 and later sections were unimplemented. The subsequent
+Section 4.6 implementation and verified full closeout are documented below. V3.6 is the authoritative
 implementation design; legacy Phase 4A configuration version labels and canonical
 CSV contracts remain historical scientific provenance, not new experiment settings.
 
@@ -1175,3 +1181,285 @@ and rejection of unapproved fields, invalid scored outcomes, forged selection/
 eligibility and altered tolerance. No fitted experiment was run for this comparison.
 The consolidated Phase 4A report and existing backups remain historical closeout
 artifacts unchanged; this README and new verification rows record the later gate fix.
+
+
+## Phase 4B.1 - Section 4.6 encoding: full verification PASS, submitted for acceptance
+
+G-01 commit `909587c` was verified on a clean working tree before implementation.
+Frozen V3.6 is authoritative. Only Section 4.6 is added; MICE, Keep and
+StandardScaler and all accepted Phase 4A CSVs remain immutable. The verified frozen-rule encoder is F1-E1; scientific closeout is submitted for
+acceptance. This status does not authorize Section 4.7.
+Notebook 02 appends encoder theory, formulas, limitations and executable reporting;
+its existing Phase 4A cells, scientific Markdown and saved outputs are preserved.
+The new full-data scientific interpretation and report-cell outputs now use verified measured evidence.
+
+Exact simplicity order: `F0-E1`, `F0-E2`, `F1-E1`, `F1-E2`, `F1-E5`, `F1-E4`,
+`F1-E3`. Existing LogisticRegression parameters and five-fold manifest are reused.
+The G-01 contract requires all candidate/fold terminal outcomes, excludes a whole
+candidate on any eligible failure and stops on failed default, safety or
+infrastructure errors. The unrounded absolute 0.005 rule ignores VIF.
+
+Each run fingerprints source/configuration, explicit encoder/imputer/classifier
+parameters, accepted upstream hashes, prepared development/split/fold files,
+software, actual BLAS libraries/cores/threads, mode and ordered population IDs.
+It never reads holdout features. Missing preparation uses the existing Phase 2
+recovery runner; missing accepted references are restored from Git after exact
+scientific validation. Corrupt canonical references stop without replacement.
+A valid descriptive 4.5 population can be reused only with matching provenance
+and an explicit matching numerical profile. Otherwise the required descriptive
+MICE population is recovered inside Section 4.6; upstream full CV is not rerun
+and historical upstream caches are not changed.
+
+Units use existing atomic CSV/JSON persistence with payload SHA-256, explicit
+schema/count checks and metadata written last. Corrupt/missing units are
+selectively recomputed. Full official outputs are published only after all
+manifest-derived CV and descriptive units complete. Existing official encoding
+science cannot be silently overwritten. Downstream consumers must require the
+completion manifest and successful read-only verification, not mere CSV presence.
+Smoke uses a separate 2,000-row fixture/path and never writes official outputs or
+marks any candidate accepted/selected.
+
+Required full outputs (four exact V3.6 schemas):
+
+- `results/tabular_encoding_cv.csv`: all 35 candidate/fold outcomes.
+- `results/tabular_encoding_vif.csv`: per-column VIF/R2, including explicit
+  infinite and undefined-constant labels; this is not the eight-row summary.
+- `results/tabular_encoding_diagnostics.csv`: long-form diagnostics, paired fold
+  comparisons and the eight variant summaries derived from per-column VIF.
+- `results/tabular_encoding_selection.csv`: unrounded scores and approved selection.
+
+Evidence and recovery artifacts:
+
+- `data/processed/full/phase4/encoding/completion.json`: identity, expected unit
+  counts, selected candidate, output hashes, measured invocation seconds; written last.
+- `data/processed/full/phase4/encoding/progress.json` and `progress.log`.
+- `data/processed/full/phase4/encoding/units/<key>/`: 35 CV packets (scores,
+  fold-local diagnostics, prediction traces) plus eight descriptive VIF packets.
+- `data/processed/full/phase4/encoding/population/`: shared post-Keep MICE population.
+- `data/processed/full/phase4/encoding/results/`: complete generated CSVs before
+  immutable official publication. Retain all these artifacts for inspection.
+
+### Historical student full handoff (completed; retained for reproduction)
+
+Prerequisites: run inside this repository, Git on PATH, existing pinned `.venv`,
+accepted Phase 2 development/manifests and Phase 4A references. Do not execute the
+whole Notebook 02 for this handoff: its earlier experiment cells are outside this
+section-only command. Close any stale encoding process before resuming a run;
+do not run two writers against the same encoding directory.
+
+The student completed this block successfully. Do not rerun the valid experiment
+for closeout. The commands are retained for deliberate isolated reproduction or
+recovery. The block temporarily uses automatic
+OpenBLAS dispatch and restores prior process environment settings afterwards.
+The actual cores/libraries are printed and captured in the completion identity.
+The current canonical machine previously selected Cooperlake automatically;
+results on any other profile require explicit disclosure/review, not assumed
+cross-hardware equivalence.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$repo = (git rev-parse --show-toplevel).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Run inside the repository' }
+Set-Location -LiteralPath $repo
+$python = Join-Path $repo '.venv/Scripts/python.exe'
+$oldCore = $env:OPENBLAS_CORETYPE
+$oldExpected = $env:PHASE4_EXPECTED_CORETYPE
+try {
+    Remove-Item Env:OPENBLAS_CORETYPE -ErrorAction SilentlyContinue
+    $env:PHASE4_EXPECTED_CORETYPE = 'default'
+    $logDir = Join-Path $repo 'data/processed/full/phase4/encoding'
+    New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    $workerFile = Join-Path $logDir 'student_worker.json'
+    if (Test-Path -LiteralPath $workerFile) {
+        $previous = Get-Content -Raw -Encoding utf8 -LiteralPath $workerFile | ConvertFrom-Json
+        $worker = Get-Process -Id $previous.pid -ErrorAction SilentlyContinue
+        if ($null -ne $worker -and $worker.StartTime.ToUniversalTime().ToString('o') -eq $previous.started_utc) {
+            throw "Encoding worker PID $($worker.Id) is still running; monitor it instead of starting another writer"
+        }
+    }
+    $log = Join-Path $logDir ('student_full_' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfff') + '.log')
+    $errors = $log + '.stderr.log'
+    $process = Start-Process -FilePath $python -ArgumentList @('-B', '-u', '-X', 'utf8', '-m', 'src.tabular', '--encoding', '--full') -WorkingDirectory $repo -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError $errors -PassThru
+    [pscustomobject]@{ pid = $process.Id; started_utc = $process.StartTime.ToUniversalTime().ToString('o') } | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath $workerFile
+    "PID: $($process.Id)"
+    "FULL_LOG: $log"
+    "STDERR_LOG: $errors"
+    $null = $process.Handle
+    $process.WaitForExit()
+    $process.Refresh()
+    Get-Content -Encoding utf8 -LiteralPath $log -Tail 25
+    if ($process.ExitCode -ne 0) { throw "Encoding full run failed (exit $($process.ExitCode)); preserve both logs and resume after diagnosis" }
+} finally {
+    $env:OPENBLAS_CORETYPE = $oldCore
+    $env:PHASE4_EXPECTED_CORETYPE = $oldExpected
+}
+```
+
+Success indicator: `ENCODING_FULL_COMPLETE cv=35 vif=8 ... selected=['...']`.
+This is completion of the full execution, not independent scientific acceptance.
+
+### Monitoring and safe resumption
+
+In a second terminal, watch the UTF-8 progress file (Ctrl+C stops the watcher):
+
+```powershell
+Set-Location -LiteralPath (git rev-parse --show-toplevel)
+Get-Content -Encoding utf8 -LiteralPath 'data/processed/full/phase4/encoding/progress.log' -Tail 20 -Wait
+```
+
+After an interruption, preserve all files. Ctrl+C may stop the PowerShell wait
+while leaving the printed Python PID running: confirm that worker has exited
+before starting another writer. Re-run the full-run block above in one terminal; it resumes valid units and regenerates only missing/invalid ones.
+To inspect integrity-valid cache counts without fitting, use this complete block:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath (git rev-parse --show-toplevel)
+$oldCore = $env:OPENBLAS_CORETYPE
+$oldExpected = $env:PHASE4_EXPECTED_CORETYPE
+try {
+    Remove-Item Env:OPENBLAS_CORETYPE -ErrorAction SilentlyContinue
+    $env:PHASE4_EXPECTED_CORETYPE = 'default'
+    & .\.venv\Scripts\python.exe -B -u -X utf8 -m src.tabular --encoding --full --status
+    if ($LASTEXITCODE -ne 0) { throw 'Encoding cache status failed' }
+} finally {
+    $env:OPENBLAS_CORETYPE = $oldCore
+    $env:PHASE4_EXPECTED_CORETYPE = $oldExpected
+}
+```
+
+A complete cache has 43 required units. Cache presence alone is insufficient for
+official selection; verify completion and scientific evidence next.
+
+### Verify saved results without refitting
+
+```powershell
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath (git rev-parse --show-toplevel)
+$oldCore = $env:OPENBLAS_CORETYPE
+$oldExpected = $env:PHASE4_EXPECTED_CORETYPE
+try {
+    Remove-Item Env:OPENBLAS_CORETYPE -ErrorAction SilentlyContinue
+    $env:PHASE4_EXPECTED_CORETYPE = 'default'
+    & .\.venv\Scripts\python.exe -B -u -X utf8 -m src.tabular --encoding --full --verify
+    if ($LASTEXITCODE -ne 0) { throw 'Saved encoding verification failed; preserve evidence' }
+    $path = 'data/processed/full/phase4/encoding/completion.json'
+    $saved = Get-Content -Raw -Encoding utf8 -LiteralPath $path | ConvertFrom-Json
+    $saved | Select-Object status, FAST, population_rows, expected_cv_units, expected_vif_units, seconds, selected_encoder | Format-List
+    $saved.identity.blas | ConvertTo-Json -Depth 8
+    Get-FileHash -Algorithm SHA256 -LiteralPath $path
+    Get-ChildItem -LiteralPath 'results' -Filter 'tabular_encoding_*.csv' | Get-FileHash -Algorithm SHA256
+} finally {
+    $env:OPENBLAS_CORETYPE = $oldCore
+    $env:PHASE4_EXPECTED_CORETYPE = $oldExpected
+}
+```
+
+Required success indicator: `ENCODING_VERIFY_PASS mode=full cv=35 vif=8 no_refits=True`.
+Return the full-run log location and verification output; retain completion,
+progress, all unit packets, common population and all four official/generated CSVs.
+Student execution is complete: the saved evidence was inspected, F1-E1 was
+independently selected, measured scientific Markdown and read-only report outputs
+were completed, and final checks are recorded below.
+No full Section 4.6 experiment has been run by the agent; Section 4.7 is untouched.
+All approved Phase 4A numerical limitations and Phase 7 deferrals remain deferred.
+
+
+Section 4.6 implementation evidence: all three executable targeted/smoke groups
+PASS at `data/processed/fast/phase4/review_fixes/encoding_verification_1796431853893603900/checks.json`;
+console log `encoding_smoke_20261205T005051.log` in the same review_fixes directory.
+The actual 2,000-row smoke covers all 35 CV and eight VIF units: cold 0/43 hits,
+warm 43/43, fresh deterministic repeat, and 42/43 after single-unit corruption
+recovery. Synthetic and real terminal-failure fixtures, dynamic empty branches,
+Target cross-fitting, VIF summary consistency and a verifier forbidden to refit
+also pass. All official encoding outputs and the main full encoding directory
+were absent at smoke handoff; the student subsequently completed the full run,
+verified in the closeout below.
+
+Warnings-as-errors book build including Notebook 02 passed using an isolated
+checkpoint TOC; log `data/processed/b46_20261204T171304/build.log`.
+The original 39 notebook cells, including outputs/metadata, are unchanged; eight
+new Section 4.6 cells are appended. Frozen Phase 4A results, profile difference
+ledger and historical caches retain their identities. Full evidence inspection and the measured notebook analysis are now complete
+in the subsequent closeout below.
+
+
+### Section 4.6 measured full scientific closeout
+
+**Verification PASS; awaiting student acceptance.** Full execution contains all
+35 valid CV units and eight descriptive VIF units on 25,931 development rows.
+The measured invocation is 10.844545500003733 seconds; all 43 units were cold misses.
+Both actual NumPy and SciPy OpenBLAS cores are Cooperlake, one thread each.
+There are no convergence warnings or candidate exclusions. No estimator or VIF
+regression was refitted for closeout. Runtime source/configuration and all four
+student-generated scientific CSVs remain unchanged.
+
+| Candidate | Mean macro-F1 | Sample SD | Gap to maximum | Eligible | Within 0.005 | Selected |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| F0-E1 | 0.781834620128 | 0.007997349164 | 0.019957475576 | Yes | No | No |
+| F0-E2 | 0.735026822586 | 0.012591254032 | 0.066765273118 | Yes | No | No |
+| F1-E1 | 0.801349596798 | 0.006400519836 | 0.000442498906 | Yes | Yes | Yes |
+| F1-E2 | 0.735201292309 | 0.012594840774 | 0.066590803395 | Yes | No | No |
+| F1-E5 | 0.781742820049 | 0.007228942682 | 0.020049275655 | Yes | No | No |
+| F1-E4 | 0.789280561324 | 0.009924046273 | 0.012511534380 | Yes | No | No |
+| F1-E3 | 0.801792095704 | 0.010076633981 | 0.000000000000 | Yes | Yes | No |
+
+Selection uses unrounded scores: maximum 0.8017920957038523 (F1-E3), inclusive
+cutoff 0.7967920957038523. F1-E1 scores 0.8013495967976905 and precedes F1-E3
+among the two qualifying candidates. F0-E1 and F0-E2 fall below the cutoff by
+0.014957475576338641 and 0.06176527311772151, respectively. All seven are eligible;
+only two are within tolerance. VIF and fold SD do not determine the selection.
+
+F0-E1 exactly reproduces Section 4.5 StandardScaler: all five F1 scores, prediction
+IDs/truths, class predictions and probabilities match (maximum probability delta 0).
+Selected F1-E1 adds 0.019514976670176765 mean macro-F1, about 1.9515 percentage
+points, with positive paired differences in all five folds. intent_grade is a
+deterministic function of existing predictors: the change adds representation and
+interaction flexibility, not new raw information. No causal improvement or
+statistical significance is asserted. Selection among seven candidates on the same
+folds makes the displayed winner score optimistic; no holdout estimate is reported.
+
+| Variant | CV columns | VIF columns | VIF > 10 | Infinite | VIF max | VIF median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| numeric_reference | -- | 7 | 0 | 0 | 3.772142 | 2.026590 |
+| F0-E1 | 26 | 22 | 0 | 0 | 5.653048 | 1.768063 |
+| F0-E2 | 11 | 11 | 0 | 0 | 5.259044 | 2.106579 |
+| F1-E1 | 51 | 46 | 35 | 25 | inf | inf |
+| F1-E2 | 12 | 12 | 3 | 3 | inf | 2.920222 |
+| F1-E5 | 27 | 23 | 4 | 0 | 30.767418 | 2.538284 |
+| F1-E4 | 32 | 28 | 17 | 17 | inf | inf |
+| F1-E3 | 27 | 23 | 0 | 0 | 8.245133 | 2.089883 |
+
+The per-column VIF file has 172 records, all on the shared post-Keep population;
+the eight summaries are derived from it and exactly reconcile. One-Hot drops
+reference levels only for VIF, explaining its lower descriptive dimensions.
+The measured Ordinal identity residual is 0. Binary uses six bits in every fold;
+the weighted code also equals 1 + 7*intent_code + grade_code exactly. These derived
+relationships explain structural infinite VIFs. Selected One-Hot has 25 infinite
+VIFs and 35 columns above 10; Target has none above 10. This does not reverse the
+approved CV decision: VIF is descriptive, with no exclusion or selection role.
+Detailed parent/interaction dummy and bit dependencies are explained in Notebook 02.
+
+All 42 interaction categories occur in each training fold. Exactly 18 E/F/G
+combinations are pooled per fold, yielding 25 One-Hot interaction columns. There
+are zero actual unseen-category validation rows; unknown fallback is supported by
+controlled synthetic tests, not observed deployment evidence. Target's smallest
+category has 4-6 rows and empirical mean 1.0; eight categories have zero population
+variance per fold. Cross-fitted versus full-mapping training values differ for
+20,575-20,586 rows per fold. Frequency has 1-4 collision groups. These are measured
+diagnostics and do not establish stable rare-category effects on new data.
+
+Evidence directory:
+`data/processed/fast/phase4/review_fixes/encoding_closeout_1796432664244765300/`.
+`verify_science.py` independently reconstructs confusion-matrix F1, seven means/
+sample SDs, unit integrity, category/dimension diagnostics and VIF summaries;
+`scientific_audit.json` saves the results. `independent_selection.json` also records
+exact Section 4.5 prediction/probability correspondence. New notebook reporting
+cells were executed without fits in an isolated kernel; their sources, outputs,
+execution counts and metadata match `readonly_section46_isolated.ipynb`. The
+historical 39 cells and all prior scientific Markdown remain exact.
+
+All Phase 4A accepted science, the Cooperlake/Haswell profile-specific policy,
+all 536 disclosed differences and all Phase 7 deferrals remain preserved. This
+Cooperlake Section 4.6 result supplies no new cross-hardware numerical-equivalence
+claim. Section 4.7 is not implemented. No commit or push is performed by closeout.

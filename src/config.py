@@ -108,6 +108,14 @@ PHASE4_OUTLIER_DESIGN = "V3.5"
 PHASE4_OUTLIER_METHODS = ("IQR", "Z-score", "IF-0.01", "IF-0.05", "IF-0.1",
                           "LOF-10", "LOF-20", "LOF-50", "DBSCAN")
 PHASE4_TREATMENTS = ("Keep", "Capping", "Remove")
+PHASE4_ENCODING_CANDIDATES = ("F0-E1", "F0-E2", "F1-E1", "F1-E2", "F1-E5", "F1-E4", "F1-E3")
+PHASE4_ENCODING_SCHEMAS = {
+    "cv": ["candidate", "feature_set", "encoder", "simplicity_rank", "fold", "f1_macro", "n_cols_classifier", "convergence_warnings", "compute_seconds", "status", "reason"],
+    "vif": ["variant", "column", "vif", "r2", "vif_label", "n_rows"],
+    "diagnostics": ["fold", "candidate", "diagnostic", "attribute", "value"],
+    "selection": ["candidate", "simplicity_rank", "mean_f1", "std_f1", "accepted", "selected", "reason"],
+}
+PHASE4_ENCODING_RESULTS = [f"results/tabular_encoding_{name}.csv" for name in PHASE4_ENCODING_SCHEMAS]
 PHASE4_OUTLIER_RESULTS = [f"results/tabular_outlier_{name}.csv" for name in
                          ("rates", "jaccard", "jaccard_bounds", "ks", "cv", "diagnostics", "selection")]
 REQUIRED_RESULTS += PHASE4_OUTLIER_RESULTS
@@ -115,6 +123,7 @@ PHASE4_SCALERS = ("Standard", "MinMax", "Robust", "Quantile-uniform", "Quantile-
 PHASE4_SCALING_RESULTS = [f"results/tabular_scaling_{name}.csv" for name in
                          ("levene", "cv", "choices", "selection")]
 REQUIRED_RESULTS += PHASE4_SCALING_RESULTS
+REQUIRED_RESULTS += PHASE4_ENCODING_RESULTS
 # Accepted scientific content at 2f456a3; cache payload hashes remain byte-strict.
 PHASE4_SCALING_UPSTREAM = {"imputer": "mice", "treatment": "Keep"}
 PHASE4_TIMING_FIELDS = ("compute_seconds", "seconds")
