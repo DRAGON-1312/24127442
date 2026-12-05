@@ -1,0 +1,4 @@
+variant,stop_entries,n_tokens,share_tokens_removed,n_types,n_types_df5
+none,0,5944779,0.0,74094,27025
+nltk_keep_neg,167,3107337,0.47729982897598044,73954,26886
+nltk,207,3027992,0.49064683481084836,73941,26879

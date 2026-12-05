@@ -1,9 +1,9 @@
-"""Text helpers for the IMDb data (Design V3.6): Sections 5.1-5.3.
+"""Text helpers for the IMDb data (Design V3.6): Sections 5.1-5.5.
 
 Everything is computed and fitted on the development split (the official training
 set). The holdout is read by one function only, for the descriptive
 out-of-vocabulary benchmark of Section 5.3. `python -m src.text verify
-[--section 5.2-5.3]` recomputes development results and compares them with the
+[--section 5.2-5.3|5.4-5.5]` checks and recomputes development results and compares them with the
 saved files; it never opens the holdout.
 """
 import argparse
@@ -25,7 +25,14 @@ for _name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUM
 import nltk
 import numpy as np
 import pandas as pd
+from nltk.stem import PorterStemmer, SnowballStemmer, WordNetLemmatizer
 from scipy.stats import mannwhitneyu
+from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+from sklearn.feature_selection import mutual_info_classif
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import f1_score
+from sklearn.naive_bayes import MultinomialNB
+from sklearn.pipeline import Pipeline
 from statsmodels.stats.multitest import multipletests
 
 from src import config
@@ -43,6 +50,8 @@ PENDING_MARKER = "pending the full run"
 # and the SHA-256 values below. Limitation: the values were recorded from the first
 # download and are not confirmed by an independent source; matching them shows only
 # that the files are unchanged since then.
+# wordnet and averaged_perceptron_tagger_eng: download from the same commit approved
+# by the student under G-04 on 2026-12-05, with the same limitation.
 NLTK_DIR = config.RAW_DIR / "nltk_data"
 NLTK_COMMIT = "550b6625bcef1f2abff2ff770a5a0d272c9c6b2a"
 NLTK_RESOURCES = {
@@ -58,6 +67,37 @@ NLTK_RESOURCES = {
     "corpora/stopwords": {
         "archive_sha256": "48c0e52d8b52546e827f53761fb30300c0ab94f70660d28bd65ba0a86270946b",
         "files": {"stopwords/english": "f6d005956f407dbc6ea32e5ff0c7e8e6f71488d3239b9023efdc7fc139d6375b"},
+    },
+    "corpora/wordnet": {
+        "archive_sha256": "cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59",
+        "files": {
+            "wordnet/LICENSE": "7731175a77952e259390b496fab905e57118b8d19ad3a8383c67eee724ff443f",
+            "wordnet/README": "adad8d28ddea1db05b67ba1ac23506b025d29e0bcbf23bb35dde346089d8808d",
+            "wordnet/adj.exc": "8824cc24bbedd797b9702316b27f07cd4c2b76b629539f0a1276f03926758016",
+            "wordnet/adv.exc": "e7291461b629abfe63301bbe1998cee09fd575ed7107abd7ea9763adb05bf0a8",
+            "wordnet/citation.bib": "cd931cfe73536463c1decce60005a55d6b0c605fc7c5f89aaff7a38b5aedfa79",
+            "wordnet/cntlist.rev": "a198580b8f705fa02797bba8b13e5cbe4a9f9f40cb1697e774c7fc6a5865b035",
+            "wordnet/data.adj": "f24b635368be441501c9b8001e9271fd3b30b203f00d91e332979e6f8fe35646",
+            "wordnet/data.adv": "e66dbbda0e0359e41b7f225bff71dd0c263dc7c66c1b61abc9ba334973d92979",
+            "wordnet/data.noun": "489f145e0f68877c0be5bd0eb4117adaaac52f38f6204eb8d85dbe2158b614cc",
+            "wordnet/data.verb": "29cc96ed80c9f47d94fe75e332a9df80f4b1c737205f92d2f433d63c6da2ab51",
+            "wordnet/index.adj": "42f58dda2c7cff66eb8fa55ba62e0a873a9b3f43c878e8201108f5dab6dcff28",
+            "wordnet/index.adv": "6f5465ed5758fe9c8a2f7ec17b1300f3aa875756c70ff7cba162f7e71bcf88ea",
+            "wordnet/index.noun": "a490d99d93d017bf4822fe2f0ffa51fd73911ce271dc7535fade21f8814b5a04",
+            "wordnet/index.sense": "68b3a468cddfd8e92134b9b0624339a02a1b837159243c297c5f138a3d618392",
+            "wordnet/index.verb": "c7c79b558d787f1e31c6f8b3eeadb8fcbb26a64545ecc1241e21d9b61f95ee8e",
+            "wordnet/lexnames": "4767e2a1c6e68c1a93aa6b7c4ef7ebe9a815b50d7d5aac2788696f2cf3633bf1",
+            "wordnet/noun.exc": "2b5d675c380b39ecf595af9fa9d4e7feb1d58c643b0bff08c40ed5bfe41fab7a",
+            "wordnet/verb.exc": "dbbcf9a601b2d77e934e413b91d90e88ec7f933a8b77cfc00602a923b891b42c",
+        },
+    },
+    "taggers/averaged_perceptron_tagger_eng": {
+        "archive_sha256": "6025f530624335c67d6547d44757b357b4e79bae030a0383e9887a92c1718f0b",
+        "files": {
+            "averaged_perceptron_tagger_eng/averaged_perceptron_tagger_eng.classes.json": "d152ffa69d45b8357276341a3d592c6c025911d52ec0d9068d4f382560dd48b6",
+            "averaged_perceptron_tagger_eng/averaged_perceptron_tagger_eng.tagdict.json": "4c713731cb06727736962bc8cd94ad919217a040e76691059af99bc0c2c9c246",
+            "averaged_perceptron_tagger_eng/averaged_perceptron_tagger_eng.weights.json": "789e8e35f6fac656d9b7eccea29ba4e8a137cbb5b525dd31f39e4291a9e80832",
+        },
     },
 }
 
@@ -636,6 +676,290 @@ def verify_pipeline(mode="full"):
     return failures
 
 
+# ---------------------------------------------------------------- Section 5.4
+
+STOP_ORDER = ("none", "nltk_keep_neg", "nltk")  # simplest first, fixed before the experiments
+LEXICAL_ORDER = ("none", "porter", "snowball", "wordnet_pos")
+TOLERANCE = 0.005  # absolute F1-macro difference from the best candidate
+CLITICS = frozenset({"'d", "'ll", "'m", "'re", "'s", "'ve", "n't", "sha", "wo"})
+_KEPT_MODALS = frozenset({"could", "might", "must", "need", "would"})
+_BARE_NEGATIONS = ("aren couldn didn doesn don hadn hasn haven isn mightn mustn needn shan "
+                   "shouldn wasn weren won wouldn").split()
+
+
+def stopword_sets():
+    """The three variants of Section 5.4 (negator handling confirmed by the student).
+
+    `nltk` is the tokenizer-adapted NLTK set: the pinned English list plus the
+    pieces that `word_tokenize` makes from its entries with an apostrophe.
+    """
+    listed = english_stopwords()
+    pieces = {t for w in sorted(listed) if "'" in w for t in nltk.word_tokenize(w)}
+    added = pieces - listed - _KEPT_MODALS
+    if added != CLITICS:
+        raise RuntimeError(f"Unexpected tokenizer pieces: {sorted(added)}")
+    adapted = frozenset(listed | added)
+    negators = ({"no", "not", "nor", "never", "n't"} | set(_BARE_NEGATIONS)
+                | {w for w in listed if w.endswith("n't")})
+    return {"none": frozenset(), "nltk_keep_neg": frozenset(adapted - negators), "nltk": adapted}
+
+
+def word_tokens(normalised):
+    ensure_nltk_resources()
+    return [nltk.word_tokenize(d) for d in normalised]
+
+
+def remove_words(tokens, stop):
+    return [" ".join(t for t in document if t not in stop) for document in tokens]
+
+
+def _document_frequency(streams):
+    return Counter(t for d in streams for t in set(d.split()))
+
+
+def stopword_vocabulary(tokens, sets):
+    total = sum(map(len, tokens))
+    rows = []
+    for name in STOP_ORDER:
+        streams = remove_words(tokens, sets[name])
+        frequency = _document_frequency(streams)
+        n = sum(len(d.split()) for d in streams)
+        rows.append({"variant": name, "stop_entries": len(sets[name]), "n_tokens": n,
+                     "share_tokens_removed": 1 - n / total, "n_types": len(frequency),
+                     "n_types_df5": sum(v >= 5 for v in frequency.values())})
+    return pd.DataFrame(rows)
+
+
+def _vectorizer(kind, **options):
+    return kind(tokenizer=str.split, token_pattern=None, lowercase=False, preprocessor=None, **options)
+
+
+def word_label_mi(tokens, labels):
+    """Mutual information (nats) of the presence of every word (df >= 5) with the label."""
+    vectorizer = _vectorizer(CountVectorizer, binary=True, min_df=5)
+    matrix = vectorizer.fit_transform(remove_words(tokens, frozenset()))
+    mi = mutual_info_classif(matrix, labels, discrete_features=True, random_state=config.SEED)
+    frequency = np.asarray(matrix.sum(axis=0)).ravel()
+    return pd.DataFrame({"token": vectorizer.get_feature_names_out(), "mi": mi, "df_dev": frequency})
+
+
+def mi_tables(mi, sets):
+    """Mean MI before and after removal, and the removed words and negators."""
+    total = mi.mi.sum()
+    rows = []
+    for name in STOP_ORDER:
+        removed = mi.token.isin(sets[name])
+        kept = mi[~removed]
+        rows.append({"variant": name, "n_features": len(kept), "mean_mi": kept.mi.mean(),
+                     "median_mi": kept.mi.median(), "n_removed": int(removed.sum()),
+                     "mean_mi_removed": mi.mi[removed].mean() if removed.any() else np.nan,
+                     "share_of_total_mi_removed": mi.mi[removed].sum() / total})
+    ranked_mi = mi.sort_values(["mi", "token"], ascending=[False, True]).reset_index(drop=True)
+    ranked_mi["rank_in_none"] = ranked_mi.index + 1
+    top = ranked_mi[ranked_mi.token.isin(sets["nltk"])].head(15).assign(group="top removed by nltk")
+    negators = ranked_mi[ranked_mi.token.isin(["no", "not", "nor", "never", "n't"])].assign(group="negator")
+    return pd.DataFrame(rows), pd.concat([top, negators], ignore_index=True)
+
+
+def load_folds(frame):
+    """Accepted Phase 2 validation fold of every row of `frame`."""
+    key = "data/processed/imdb_cv_folds.csv"
+    path = config.ROOT / key
+    if _sha256(path.read_bytes().replace(b"\r\n", b"\n")) != config.PHASE4_PHASE2_CANONICAL_HASHES[key]:
+        raise RuntimeError("IMDb fold manifest differs from the accepted Phase 2 content")
+    folds = pd.read_csv(path).set_index("source_row_id").validation_fold
+    return folds.loc[frame.source_row_id].to_numpy()
+
+
+def make_model(name):
+    if name == "nb":
+        return Pipeline([("vectorizer", _vectorizer(CountVectorizer, min_df=5)),
+                         ("classifier", MultinomialNB(alpha=1.0))])
+    return Pipeline([("vectorizer", _vectorizer(TfidfVectorizer, min_df=5)),
+                     ("classifier", LogisticRegression(max_iter=2000, random_state=config.SEED))])
+
+
+def cross_validate(streams, labels, folds, models):
+    """5-fold F1-macro; every vocabulary and IDF is fitted on the training folds only."""
+    data, labels = np.asarray(streams, dtype=object), np.asarray(labels)
+    rows = []
+    for name in models:
+        for fold in np.unique(folds):
+            train, test = folds != fold, folds == fold
+            model = make_model(name).fit(data[train], labels[train])
+            rows.append({"model": name, "fold": int(fold),
+                         "f1_macro": f1_score(labels[test], model.predict(data[test]), average="macro"),
+                         "n_features": len(model["vectorizer"].vocabulary_)})
+    return pd.DataFrame(rows)
+
+
+def add_paired_difference(cv):
+    """Fold-wise F1 difference from the `none` candidate of the same model."""
+    baseline = cv[cv.candidate == "none"].set_index(["model", "fold"]).f1_macro
+    keys = pd.MultiIndex.from_frame(cv[["model", "fold"]])
+    return cv.assign(delta_vs_none=cv.f1_macro.to_numpy() - baseline.loc[keys].to_numpy())
+
+
+def stopword_cv(tokens, labels, folds, sets):
+    parts = [cross_validate(remove_words(tokens, sets[name]), labels, folds, ("nb", "lr"))
+             .assign(candidate=name) for name in STOP_ORDER]
+    return add_paired_difference(pd.concat(parts, ignore_index=True))
+
+
+def select_candidate(cv, order):
+    """Logistic Regression rule: simplest candidate within 0.005 of the best mean."""
+    scores = cv[cv.model == "lr"].groupby("candidate").f1_macro
+    table = pd.DataFrame({"candidate": order, "simplicity_rank": range(1, len(order) + 1),
+                          "mean_f1": [scores.get_group(c).mean() for c in order],
+                          "std_f1": [scores.get_group(c).std() for c in order]})
+    table["accepted"] = table.mean_f1.max() - table.mean_f1 <= TOLERANCE
+    table["selected"] = table.index == table.index[table.accepted][0]
+    return table
+
+
+# ---------------------------------------------------------------- Section 5.5
+
+_ALPHABETIC = re.compile(r"[a-z]+")
+_COARSE_ORDER = ("a", "n", "r", "v")
+
+
+def coarse_tag(tag):
+    return {"J": "a", "V": "v", "R": "r"}.get(tag[:1], "n")
+
+
+def pos_tags(tokens):
+    """Coarse WordNet tags from the full token sequence of each review."""
+    ensure_nltk_resources()
+    from nltk.tag.perceptron import PerceptronTagger
+    tagger = PerceptronTagger(lang="eng")
+    return [[coarse_tag(tag) for _, tag in tagger.tag(document)] for document in tokens]
+
+
+def lexical_functions():
+    """Cached `f(word, tag)` per method; only alphabetic tokens are ever changed."""
+    ensure_nltk_resources()
+    porter = PorterStemmer(mode=PorterStemmer.ORIGINAL_ALGORITHM)
+    snowball = SnowballStemmer("english")
+    lemmatizer = WordNetLemmatizer()
+    functions = {"porter": lambda w, t: porter.stem(w), "snowball": lambda w, t: snowball.stem(w),
+                 "wordnet_pos": lemmatizer.lemmatize}
+
+    def cached(function):
+        memory = {}
+
+        def apply(word, tag):
+            if (word, tag) not in memory:
+                memory[word, tag] = function(word, tag) if _ALPHABETIC.fullmatch(word) else word
+            return memory[word, tag]
+        return apply
+
+    return {name: cached(f) for name, f in functions.items()}
+
+
+def pair_counts(tokens, tags, stop):
+    """Counts of (token, tag) after stop-word removal."""
+    return Counter((w, t) for document, tag in zip(tokens, tags)
+                   for w, t in zip(document, tag) if w not in stop)
+
+
+def lexical_streams(tokens, tags, stop, functions):
+    """One token stream per method; the methods are alternatives, not chained."""
+    streams = {"none": remove_words(tokens, stop)}
+    for name, function in functions.items():
+        streams[name] = [" ".join(function(w, t) for w, t in zip(document, tag) if w not in stop)
+                         for document, tag in zip(tokens, tags)]
+    return streams
+
+
+def collision_tables(pairs, functions):
+    """Conflation over alphabetic types seen at least twice."""
+    frequency, tag_counts = Counter(), {}
+    for (word, tag), n in pairs.items():
+        if _ALPHABETIC.fullmatch(word):
+            frequency[word] += n
+            tag_counts.setdefault(word, Counter())[tag] += n
+    words = sorted(w for w, n in frequency.items() if n >= 2)
+    usual = {w: min(_COARSE_ORDER, key=lambda t: (-tag_counts[w][t], _COARSE_ORDER.index(t))) for w in words}
+    total = sum(frequency[w] for w in words)
+    changed_total = sum(pairs.values())
+    summary, groups = [], []
+    for name, function in functions.items():
+        members = {}
+        for w in words:
+            members.setdefault(function(w, usual[w]), []).append(w)
+        merged = [g for g in members.values() if len(g) >= 2]
+        ambiguity = np.nan
+        if name == "wordnet_pos":
+            ambiguity = np.mean([len({function(w, t) for t in tag_counts[w]}) > 1 for w in words])
+        summary.append({"method": name, "n_types": len(words), "n_roots": len(members),
+                        "collision_share": sum(map(len, merged)) / len(words),
+                        "reduction_rate": 1 - len(members) / len(words),
+                        "token_weighted_collision": sum(frequency[w] for g in merged for w in g) / total,
+                        "share_tokens_changed": sum(n for (w, t), n in pairs.items()
+                                                    if function(w, t) != w) / changed_total,
+                        "ambiguity_rate": ambiguity, "max_group_size": max(map(len, members.values()))})
+        largest = sorted(members.items(), key=lambda kv: (-len(kv[1]), -sum(frequency[w] for w in kv[1]), kv[0]))
+        for rank, (root, group) in enumerate(largest[:10], 1):
+            groups.append({"method": name, "rank": rank, "root": root, "group_size": len(group),
+                           "members": ";".join(group)})
+    return pd.DataFrame(summary), pd.DataFrame(groups)
+
+
+def lexical_cv(streams, labels, folds, stop_variant, stop_scores):
+    """LR per method. `none` is the Section 5.4 run of the same stream and is reused."""
+    baseline = stop_scores[(stop_scores.candidate == stop_variant) & (stop_scores.model == "lr")]
+    parts = [baseline[["model", "fold", "f1_macro", "n_features"]].assign(candidate="none")]
+    parts += [cross_validate(streams[name], labels, folds, ("lr",)).assign(candidate=name)
+              for name in LEXICAL_ORDER[1:]]
+    return add_paired_difference(pd.concat(parts, ignore_index=True)).assign(stop_variant=stop_variant)
+
+
+def verify_lexical(mode="full"):
+    """Recompute the stop-word vocabulary and MI; check CV tables and selections.
+
+    Classifiers and POS tags are not recomputed. The holdout is never opened.
+    """
+    failures = []
+    folder = results_dir(mode)
+    frame = load_development(mode)
+    tokens = word_tokens([normalize(t) for t in frame.text])
+    sets = stopword_sets()
+    summary = mi_tables(word_label_mi(tokens, frame.label), sets)[0]
+    for name, table in (("text_stopwords_vocab", stopword_vocabulary(tokens, sets)),
+                        ("text_stopwords_mi", summary)):
+        path = folder / f"{name}.csv"
+        same = path.is_file()
+        if same:
+            saved = pd.read_csv(path)
+            same = list(saved.variant) == list(table.variant) and np.allclose(
+                saved[table.columns[1:]], table[table.columns[1:]], equal_nan=True)
+        _report(f"{name}.csv matches a recomputation", bool(same), failures)
+    for prefix, order, models in (("text_stopwords", STOP_ORDER, 2), ("text_lexical", LEXICAL_ORDER, 1)):
+        cv_path, selection_path = folder / f"{prefix}_cv.csv", folder / f"{prefix}_selection.csv"
+        if not (cv_path.is_file() and selection_path.is_file()):
+            _report(f"{prefix} CV and selection files exist", False, failures)
+            continue
+        cv, selection = pd.read_csv(cv_path), pd.read_csv(selection_path)
+        _report(f"{prefix}_cv.csv has 5 finite folds per candidate and model",
+                len(cv) == 5 * len(order) * models and bool(cv.f1_macro.between(0, 1).all())
+                and bool((cv.groupby(["candidate", "model"]).fold.nunique() == 5).all()), failures)
+        expected = select_candidate(cv, order)
+        _report(f"{prefix}_selection.csv follows the rule",
+                list(selection.candidate) == list(order)
+                and list(selection.selected) == list(expected.selected)
+                and np.allclose(selection.mean_f1, expected.mean_f1), failures)
+    collision = folder / "text_lexical_collision.csv"
+    _report("text_lexical_collision.csv lists the three methods",
+            collision.is_file() and list(pd.read_csv(collision).method) == list(LEXICAL_ORDER[1:]), failures)
+    if mode == "full" and not failures:
+        chosen = pd.read_csv(folder / "text_stopwords_selection.csv").query("selected").candidate.item()
+        _report("Section 5.5 uses the selected stop-word variant",
+                bool((pd.read_csv(folder / "text_lexical_cv.csv").stop_variant == chosen).all()), failures)
+    if mode == "full":
+        check_notebook("04_preprocessing_text.ipynb", failures)
+    return failures
+
+
 def verify_eda(mode="full"):
     """Recompute every table and compare it with the saved CSV; check Notebook 03."""
     failures = []
@@ -654,9 +978,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m src.text")
     parser.add_argument("command", choices=["verify"])
     parser.add_argument("--mode", choices=["full", "smoke"], default="full")
-    parser.add_argument("--section", choices=["5.1", "5.2-5.3"], default="5.1")
+    parser.add_argument("--section", choices=["5.1", "5.2-5.3", "5.4-5.5"], default="5.1")
     arguments = parser.parse_args(argv)
-    verify = verify_eda if arguments.section == "5.1" else verify_pipeline
+    verify = {"5.1": verify_eda, "5.2-5.3": verify_pipeline, "5.4-5.5": verify_lexical}[arguments.section]
     return 1 if verify(arguments.mode) else 0
 
 

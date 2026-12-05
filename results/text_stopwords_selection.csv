@@ -1,0 +1,4 @@
+candidate,simplicity_rank,mean_f1,std_f1,accepted,selected
+none,1,0.8887919056530494,0.003540996670235588,True,True
+nltk_keep_neg,2,0.8906330417413661,0.004569726945744769,True,False
+nltk,3,0.890315107872687,0.004040430532266381,True,False

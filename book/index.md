@@ -17,9 +17,9 @@ Source checksums, versions, deduplication and splits are documented in the first
 2. **Tabular preprocessing**: imputation, outlier treatment, scaling, categorical encoding, feature selection and dimensionality reduction, class imbalance, the final pipeline, ablation and one holdout evaluation.
 
 3. **Text EDA**: review length, frequent words, vocabulary richness and Zipf's law on the IMDb development set.
-4. **Text preprocessing**: the normalisation pipeline and a comparison of word, sentence, character and BPE tokenisation.
+4. **Text preprocessing**: the normalisation pipeline, a comparison of word, sentence, character and BPE tokenisation, stop-word removal, and stemming against lemmatisation.
 
-Chapters 1–3 and Sections 5.2–5.3 of Chapter 4 are complete. The remaining text preprocessing sections and the final report are not completed yet.
+Chapters 1–3 and Sections 5.2–5.5 of Chapter 4 are complete. The remaining text preprocessing sections and the final report are not completed yet.
 
 ## Reading the results
 
