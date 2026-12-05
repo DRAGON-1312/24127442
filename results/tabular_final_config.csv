@@ -1,0 +1,10 @@
+section,step,option,parameters,criterion,cv_mean,cv_std,n_candidates,tie_rule_applied,decision_ids,design_version,sklearn_version,imblearn_version,seed
+4.6,intent_grade,F1,"{""formula"": ""loan_intent + '_' + loan_grade""}",F1_macro,0.8013495967976905,0.0064005198364391015,7,True,G2-4;D6-1;D6-2,V3.6,1.5.2,0.12.4,42
+4.0,correlation_filter,abs_correlation_gt_0.9,"{""methods"": [""pearson"", ""spearman""], ""threshold"": 0.9}",,,,1,False,A3,V3.5,1.5.2,0.12.4,42
+4.3,imputer,mice,"{""artifact"": ""results/tabular_imputation_selection.csv"", ""max_iter"": 10, ""random_state"": 42, ""sample_posterior"": false}",NRMSE,0.7183025288611946,0.0357813225434973,7,False,A4,V3.5,1.5.2,0.12.4,42
+4.4,outlier,Keep,"{""artifact"": ""results/tabular_outlier_selection.csv""}",F1_macro,0.7818346201275137,0.007997349164463062,3,True,I-08,V3.5,1.5.2,0.12.4,42
+4.5,scaler,Standard,"{""artifact"": ""results/tabular_scaling_selection.csv""}",F1_macro,0.7818346201275137,0.007997349164463062,6,False,P8,V3.5,1.5.2,0.12.4,42
+4.6,encoder,E1,"{""intent_grade"": {""handle_unknown"": ""infrequent_if_exist"", ""min_frequency"": 0.01}, ""original"": {""handle_unknown"": ""ignore""}}",F1_macro,0.8013495967976905,0.0064005198364391015,7,True,D6-1;D6-8,V3.6,1.5.2,0.12.4,42
+4.7,selector,rfe,"{""k"": 0.5, ""max_iter"": 2000, ""random_state"": 42, ""step"": 0.1}",F1_macro,0.7968645654436495,0.00887354630198676,16,True,D7-1;D7-2;D7-4,V3.6,1.5.2,0.12.4,42
+4.8,imbalance,None,{},F1_macro,0.7968645654436495,0.00887354630198676,5,False,D8-1;D8-2;D8-3,V3.6,1.5.2,0.12.4,42
+4.9,classifier,LogisticRegression,"{""class_weight"": null, ""max_iter"": 2000, ""random_state"": 42}",F1_macro,0.7968645654436495,0.00887354630198676,1,False,D9-1;D9-3,V3.6,1.5.2,0.12.4,42

@@ -14,10 +14,10 @@ Source checksums, versions, deduplication and splits are documented in the first
 ## Chapters
 
 1. **Tabular EDA**: data audit and preparation, distributions, correlation and missing values.
-2. **Tabular preprocessing**: imputation, outlier treatment, scaling, categorical encoding, feature selection and dimensionality reduction.
+2. **Tabular preprocessing**: imputation, outlier treatment, scaling, categorical encoding, feature selection and dimensionality reduction, class imbalance, the final pipeline, ablation and one holdout evaluation.
 
 The text chapters and the final report are not completed yet.
 
 ## Reading the results
 
-The reported experiments use the full data (`FAST=False`) and seed 42. Scores are development cross-validation results; no holdout performance is reported. The book shows saved notebook outputs and does not run code during the build.
+The reported experiments use the full data (`FAST=False`) and seed 42. Scores are development cross-validation results, except the tabular holdout evaluation in Section 4.10. The book shows saved notebook outputs and does not run code during the build.

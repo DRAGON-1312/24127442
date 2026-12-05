@@ -5,7 +5,7 @@
 - Repository: <https://github.com/DRAGON-1312/24127442>
 - GitHub Pages: <https://dragon-1312.github.io/24127442/>
 
-The project studies statistics, preprocessing pipelines and their measured effect on tabular and text data. The method specification is **Design V3.6** (frozen). The completed chapters are the tabular exploratory analysis and the tabular preprocessing experiments. The text chapters and the final report are not completed yet.
+The project studies statistics, preprocessing pipelines and their measured effect on tabular and text data. The method specification is **Design V3.6** (frozen). The tabular exploratory analysis and the tabular preprocessing experiments (Sections 4.3–4.10) are complete. The text chapters and the final report are not completed yet.
 
 ## Data
 
@@ -33,18 +33,18 @@ Prepared data keep provenance version V3.2.
 | Path | Content |
 | --- | --- |
 | `book/01_EDA_tabular.ipynb` | Data audit, preparation, distributions, correlation, missing values |
-| `book/02_preprocessing_tabular.ipynb` | Sections 4.3–4.7: imputation, outliers, scaling, encoding, feature selection |
+| `book/02_preprocessing_tabular.ipynb` | Sections 4.3–4.10: imputation, outliers, scaling, encoding, feature selection, class imbalance, final pipeline, ablation and holdout |
 | `src/config.py` | Parameters, sources and result schemas |
 | `src/data.py` | Acquisition, qualification and preparation |
 | `src/stats_utils.py` | `little_mcar_test`, `vif_table` (own implementations) |
-| `src/tabular.py` | Preprocessing experiments, including `BinaryEncoder`, `FrequencyEncoder`, `AttributeSelector` |
+| `src/tabular.py` | Preprocessing experiments, including `BinaryEncoder`, `FrequencyEncoder`, `AttributeSelector`, `invalid_category_rate`, `bootstrap_holdout` |
 | `results/` | Saved result tables |
 | `scripts/`, `tests/` | Reproduction commands and checks |
 | `data/` | Raw data and caches (not in Git) |
 
 ## Main tabular results
 
-All values are development cross-validation results, not holdout performance.
+The values in this table are development cross-validation results.
 
 | Section | Choice | Criterion value |
 | --- | --- | --- |
@@ -53,6 +53,16 @@ All values are development cross-validation results, not holdout performance.
 | 4.5 Scaling | StandardScaler | Macro-F1 0.781834620128 |
 | 4.6 Encoding | F1-E1 (One-Hot with `intent_grade`) | Macro-F1 0.8013495967976905 |
 | 4.7 Feature selection | RFE-50 (26 of 51 columns) | Macro-F1 0.7968645654436495 |
+| 4.8 Class imbalance | None (no rebalancing) | Macro-F1 0.7968645654436495 |
+
+Holdout (6,483 rows, evaluated once; 95% bootstrap intervals):
+
+| Model | Macro-F1 | ROC-AUC |
+| --- | --- | --- |
+| Final pipeline + LogisticRegression | 0.7929 [0.7799, 0.8065] | 0.8615 [0.8482, 0.8739] |
+| All-baseline pipeline (AB) | 0.7801 [0.7667, 0.7939] | 0.8694 [0.8578, 0.8806] |
+
+The final pipeline has higher macro-F1 and lower ROC-AUC than AB. See [the Phase 4C report](Phase4C_Consolidated_Report.md).
 
 Rules prefer a simpler candidate within a fixed tolerance of the best score; they are not significance tests. See the notebooks for diagnostics and limitations.
 
@@ -85,6 +95,20 @@ Each command starts a fresh kernel. Prepared data and experiment caches are reus
 
 Set `PHASE4_FAST=1` before starting a kernel for a 2,000-row smoke run of Chapter 2; smoke results are provisional and stored separately. Without existing caches, Chapter 2 refits all experiments.
 
+## Sections 4.8–4.10
+
+Run in this order, before executing Chapter 2 in full mode. Each stage requires the previous one; rerunning a command resumes from the saved units.
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+& $py -B -u -X utf8 scripts\phase4c.py smoke      # 2,000-row check; never reads the holdout
+& $py -B -u -X utf8 scripts\phase4c.py run        # 4.8, 4.9 and ablation on development folds
+& $py -B -u -X utf8 scripts\phase4c.py holdout    # one preregistered holdout evaluation
+& $py -B -u -X utf8 scripts\phase4c.py verify     # recheck saved results without refitting
+```
+
+The holdout is evaluated once. Later runs reuse the saved predictions. If they are lost or no longer match the evidence, the command stops; refitting requires `--reevaluate-holdout "REASON"`, which is recorded.
+
 ## Build and publish the book
 
 The book is built from saved notebook outputs (`execute_notebooks: 'off'`).
@@ -105,6 +129,8 @@ A normal push runs the `development` workflow, which builds a preview without pu
 
 ## Historical records
 
+- [Phase 4C consolidated report](Phase4C_Consolidated_Report.md)
+- [Phase 4B consolidated report](Phase4B_Consolidated_Report.md)
 - [Phase 4B.2 implementation report](Phase4B2_Implementation_Report.md)
 - [Phase 4B reproducibility corrections](Phase4B_Reproducibility_Corrections.md)
 - [Development log](docs/development_log.md): earlier checkpoint notes, partly in Vietnamese; statements about status there are historical

@@ -4961,6 +4961,1142 @@ def selection_status(fast=False):
     print(json.dumps({'valid_units':valid,'missing_or_invalid':len(plan)-valid,'expected_units':122,'completion_exists':(base/'completion.json').exists()}),flush=True)
 
 
+# ---------------------------------------------------------------------------
+# Phase 4C: class imbalance (4.8), final pipeline (4.9), ablation and holdout
+# evaluation (4.10). Only appended definitions: no earlier definition changes,
+# so the cache identities of Sections 4.6 and 4.7 stay valid.
+# ---------------------------------------------------------------------------
+from imblearn.over_sampling import ADASYN, SMOTE
+from imblearn.under_sampling import RandomUnderSampler
+from sklearn.dummy import DummyClassifier
+from sklearn.metrics import precision_score, recall_score, roc_auc_score
+
+
+def make_sampler(variant):
+    require(variant in config.PHASE4C_VARIANTS, "Unknown imbalance variant: " + str(variant))
+    if variant not in config.PHASE4C_SAMPLERS:
+        return None
+    kind = {"RUS": RandomUnderSampler, "SMOTE": SMOTE, "ADASYN": ADASYN}[variant]
+    return kind(**config.PHASE4C_SAMPLERS[variant])
+
+
+def phase4c_classifier(variant, kind="lr"):
+    weight = "balanced" if variant == "class_weight" else None
+    if kind == "lr":
+        return LogisticRegression(max_iter=2000, random_state=42, class_weight=weight)
+    require(kind == "forest", "Unknown classifier")
+    return RandomForestClassifier(n_estimators=config.PHASE4C_FOREST_TREES, random_state=42, class_weight=weight)
+
+
+def phase4c_pipeline(spec, variant="None", kind="lr"):
+    """Single imblearn Pipeline in the physical order of Section 4.9.
+
+    Outlier 'Keep' adds no step. A sampler, if any, is immediately before the
+    classifier; imblearn runs it during fit only.
+    """
+    require(spec["outlier"] == "Keep" and spec["scaler"] == "Standard" and spec["encoder"] == "E1",
+            "Only the selected outlier, scaler and encoder procedures are implemented")
+    require(spec["feature_set"] in ("F0", "F1") and spec["imputer"] in ("mice", "median") and
+            spec["selector"] in ("rfe", "none"), "Unknown pipeline specification")
+    steps = [("features", EncodingFeatures(spec["feature_set"])), ("correlation", CorrelationFilter()),
+             ("imputer", NumericImputer(spec["imputer"])),
+             ("preprocess", scoring_preprocessing().named_steps["preprocess"])]
+    if spec["selector"] == "rfe":
+        steps.append(("reduction", CeilRFE(spec["k"])))
+    sampler = make_sampler(variant)
+    if sampler is not None:
+        steps.append(("sampler", sampler))
+    steps.append(("classifier", phase4c_classifier(variant, kind)))
+    return Pipeline(steps)
+
+
+def transform_until(pipeline, X, stop):
+    """Apply the fitted transformers that precede step `stop`."""
+    for name, step in pipeline.steps:
+        if name == stop:
+            return X
+        X = step.transform(X)
+    raise SafetyContractViolation("Unknown pipeline step: " + stop)
+
+
+def phase4c_metrics(truth, prediction, probability):
+    return {"p_macro": float(precision_score(truth, prediction, average="macro", zero_division=0)),
+            "r_macro": float(recall_score(truth, prediction, average="macro", zero_division=0)),
+            "f1_macro": float(f1_score(truth, prediction, average="macro", zero_division=0)),
+            "roc_auc": float(roc_auc_score(truth, probability)),
+            "p1": float(precision_score(truth, prediction, pos_label=1, zero_division=0)),
+            "r1": float(recall_score(truth, prediction, pos_label=1, zero_division=0))}
+
+
+def class_balance_table(frame, folds):
+    """n0, n1, pi1 and IR = n0/n1 for development and every training fold."""
+    rows = []
+    populations = [("development", frame)] + [(f"train fold {f}", frame.loc[folds.ne(f)]) for f in range(1, 6)]
+    for name, part in populations:
+        n1 = int(part[config.CREDIT_TARGET].sum())
+        n0 = len(part) - n1
+        rows.append({"population": name, "n0": n0, "n1": n1, "pi1": n1 / len(part), "IR": n0 / n1})
+    return pd.DataFrame(rows)
+
+
+def invalid_category_rate(real, synthetic, mapping, tolerance=1e-9):
+    """Encoded categorical values/blocks of synthetic rows that no real row has.
+
+    `mapping` has one entry per matrix column: (attribute, encoder) for a
+    categorical column and None otherwise. A block is the set of columns of one
+    attribute that is still present (possibly partial after RFE).
+    rate_single: some column takes a value unseen in that column among real rows.
+    rate_block: the retained tuple matches no real row's projection.
+    """
+    dense = lambda m: np.asarray(m.toarray() if sparse.issparse(m) else m, dtype=float)
+    real, synthetic = dense(real), dense(synthetic)
+    require(real.ndim == synthetic.ndim == 2 and real.shape[1] == synthetic.shape[1] == len(mapping),
+            "Diagnostic matrix and column mapping differ")
+    blocks = {}
+    for column, entry in enumerate(mapping):
+        if entry is not None:
+            blocks.setdefault(tuple(entry), []).append(column)
+    n = len(synthetic)
+    if not blocks or n == 0:
+        return pd.DataFrame([{"scope": "overall", "attribute": "not applicable", "encoder": "not applicable",
+                              "n_cols_retained": 0, "rate_single": np.nan, "rate_block": np.nan, "rate_any": np.nan}])
+    any_single, any_block = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+    records = []
+    for (attribute, encoder), columns in blocks.items():
+        single = np.zeros(n, dtype=bool)
+        for column in columns:
+            seen = np.unique(real[:, column])
+            single |= np.abs(synthetic[:, column, None] - seen).min(axis=1) > tolerance
+        tuples = np.unique(real[:, columns], axis=0)
+        matched = np.zeros(n, dtype=bool)
+        for row in tuples:
+            matched |= np.all(np.abs(synthetic[:, columns] - row) <= tolerance, axis=1)
+        block = ~matched
+        any_single |= single
+        any_block |= block
+        records.append({"scope": "attribute", "attribute": attribute, "encoder": encoder,
+                        "n_cols_retained": len(columns), "rate_single": float(single.mean()),
+                        "rate_block": float(block.mean()), "rate_any": float((single | block).mean())})
+    encoders = "+".join(sorted({encoder for _, encoder in blocks}))
+    overall = {"scope": "overall", "attribute": "all", "encoder": encoders,
+               "n_cols_retained": sum(len(c) for c in blocks.values()), "rate_single": float(any_single.mean()),
+               "rate_block": float(any_block.mean()), "rate_any": float((any_single | any_block).mean())}
+    return pd.DataFrame([overall] + records)
+
+
+def phase4c_feature_table(pipeline, train):
+    """Encoded column names, parent attributes and the classifier-input mask."""
+    imputed = transform_until(pipeline, train, "preprocess")
+    names, parents = encoded_identity(pipeline.named_steps["preprocess"], imputed)
+    mask = (pipeline.named_steps["reduction"].support_ if "reduction" in pipeline.named_steps
+            else np.ones(len(names), dtype=bool))
+    return pd.DataFrame({"feature": names, "attribute": parents, "selected": mask})
+
+
+def phase4c_sampler_effect(pipeline, train, labels, features):
+    """Replay the fitted sampler on its own input: class counts and diagnostics."""
+    Z = transform_until(pipeline, train, "sampler")
+    resampled, y = clone(pipeline.named_steps["sampler"]).fit_resample(Z, labels)
+    replay = clone(pipeline.named_steps["classifier"]).fit(resampled, y)
+    require(np.allclose(replay.coef_, pipeline.named_steps["classifier"].coef_, rtol=0, atol=1e-8),
+            "Sampler replay does not reproduce the fitted classifier")
+    counts = np.bincount(np.asarray(y), minlength=2)
+    synthetic = None
+    if not isinstance(pipeline.named_steps["sampler"], RandomUnderSampler):
+        n = Z.shape[0]
+        difference = resampled[:n] - Z
+        difference = difference.data if sparse.issparse(difference) else np.asarray(difference)
+        require(not np.any(difference), "Over-sampler must keep the real rows first")
+        selected = features.loc[features.selected]
+        mapping = [None if f.startswith("numeric__") else (a, "E1")
+                   for f, a in zip(selected.feature, selected.attribute)]
+        synthetic = invalid_category_rate(Z, resampled[n:], mapping)
+    return int(counts[0]), int(counts[1]), max(0, len(y) - len(labels)), synthetic
+
+
+def phase4c_cv_unit(frame, train, validation, spec, variant, fold):
+    pipeline = phase4c_pipeline(spec, variant)
+    labels = frame.loc[train.index, config.CREDIT_TARGET]
+    truth = frame.loc[validation.index, config.CREDIT_TARGET]
+    n1 = int(labels.sum())
+    n0 = len(labels) - n1
+    row = {c: np.nan for c in config.PHASE4C_SCHEMAS["tabular_imbalance_cv.csv"]}
+    row.update(variant=variant, fold=fold, n0_train=n0, n1_train=n1, pi1_train=n1 / len(labels), status="valid", reason="")
+    predictions = pd.DataFrame(columns=["row_id", "truth", "prediction", "probability"])
+    features = pd.DataFrame(columns=["feature", "attribute", "selected"])
+    diagnostics = pd.DataFrame(columns=config.PHASE4C_SCHEMAS["tabular_imbalance_diagnostics.csv"])
+    started = time.perf_counter()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            prediction, probability = candidate_predictions(pipeline, train, labels, validation)
+            row["compute_seconds"] = time.perf_counter() - started
+            for name in ("correlation", "imputer"):
+                require(pipeline.named_steps[name].fit_ids_ == train.index.tolist(), "Fold-local fit scope")
+            row["convergence_warnings"] = sum(issubclass(w.category, ConvergenceWarning) for w in caught)
+            row.update(phase4c_metrics(truth, prediction, probability), mean_proba_val=float(np.mean(probability)))
+            features = phase4c_feature_table(pipeline, train)
+            after0, after1, synthetic_count, rates = n0, n1, 0, None
+            if "sampler" in pipeline.named_steps:
+                require(pipeline.steps[-2][0] == "sampler", "Sampler must immediately precede the classifier")
+                after0, after1, synthetic_count, rates = phase4c_sampler_effect(pipeline, train, labels, features)
+            row.update(n0_after_sampler=after0, n1_after_sampler=after1, n_synthetic=synthetic_count)
+            if rates is not None:
+                diagnostics = rates.assign(variant=variant, fold=fold)[diagnostics.columns]
+            predictions = pd.DataFrame({"row_id": validation.index, "truth": truth.to_numpy(),
+                                        "prediction": prediction, "probability": probability})
+        except CandidateFailure as error:
+            row.update(status="invalid", reason=str(error), compute_seconds=time.perf_counter() - started,
+                       convergence_warnings=sum(issubclass(w.category, ConvergenceWarning) for w in caught))
+    return {"cv": pd.DataFrame([row])[config.PHASE4C_SCHEMAS["tabular_imbalance_cv.csv"]],
+            "predictions": predictions, "features": features, "diagnostics": diagnostics,
+            "warnings": pd.DataFrame([{"category": w.category.__name__, "message": str(w.message)} for w in caught],
+                                     columns=["category", "message"])}
+
+
+def phase4c_learned_state(frame, spec, variant):
+    """Fit the frozen procedure once on its whole training population and check
+    leakage and inference behaviour. No holdout row is involved."""
+    X = frame.drop(columns=config.CREDIT_TARGET)
+    y = frame[config.CREDIT_TARGET]
+    original = X.copy()
+    pipeline = phase4c_pipeline(spec, variant)
+    pipeline.fit(X, y)
+    records = []
+    def add(step, item, state, value):
+        records.append({"step": step, "item": item, "state": state, "value": str(value)})
+    n1 = int(y.sum())
+    add("training", "all", "rows", len(y))
+    add("training", "all", "class_0", len(y) - n1)
+    add("training", "all", "class_1", n1)
+    correlation, imputer = pipeline.named_steps["correlation"], pipeline.named_steps["imputer"]
+    add("correlation_filter", "all", "dropped_columns", json.dumps(correlation.dropped_columns_))
+    add("imputer", "all", "numeric_columns", json.dumps(imputer.columns_))
+    if hasattr(imputer.imputer_, "n_iter_"):
+        add("imputer", "all", "n_iter", imputer.imputer_.n_iter_)
+    preprocess = pipeline.named_steps["preprocess"]
+    scaler = preprocess.named_transformers_["numeric"]
+    for column, mean, scale in zip(imputer.columns_, scaler.mean_, scaler.scale_):
+        add("scaler", column, "mean", repr(float(mean)))
+        add("scaler", column, "scale", repr(float(scale)))
+    for columns, _, model, _ in preprocess.named_transformers_["categorical"].parts_:
+        for position, column in enumerate(columns):
+            add("encoder", column, "n_train_categories", len(model.categories_[position]))
+        if columns == ["intent_grade"] and model.infrequent_categories_[0] is not None:
+            add("encoder", "intent_grade", "infrequent_categories",
+                json.dumps(sorted(map(str, model.infrequent_categories_[0]))))
+    features = phase4c_feature_table(pipeline, X)
+    add("selector", "all", "d", len(features))
+    add("selector", "all", "m", int(features.selected.sum()))
+    for feature, selected in zip(features.feature, features.selected):
+        add("selector", feature, "selected_full_fit", bool(selected))
+    if "sampler" in pipeline.named_steps:
+        after0, after1, synthetic_count, _ = phase4c_sampler_effect(pipeline, X, y, features)
+        add("sampler", variant, "class_0_after", after0)
+        add("sampler", variant, "class_1_after", after1)
+        add("sampler", variant, "synthetic_rows", synthetic_count)
+    classifier = pipeline.named_steps["classifier"]
+    add("classifier", "all", "n_features_in", classifier.n_features_in_)
+    add("classifier", "all", "n_iter", int(classifier.n_iter_[0]))
+    add("classifier", "all", "intercept", repr(float(classifier.intercept_[0])))
+
+    # Leakage and inference checks; any failure stops.
+    def check(name, condition):
+        require(bool(condition), "Final pipeline check failed: " + name)
+        add("check", name, "passed", True)
+    check("target_not_a_predictor", config.CREDIT_TARGET not in X.columns)
+    check("fitted_on_training_ids_only", correlation.fit_ids_ == imputer.fit_ids_ ==
+          pipeline.named_steps["features"].fit_ids_ == X.index.tolist())
+    check("scaler_fitted_on_training_rows", int(np.max(scaler.n_samples_seen_)) == len(X))
+    sample = X.iloc[:25]
+    batch = pipeline.predict_proba(sample)[:, 1]
+    single = np.array([pipeline.predict_proba(sample.iloc[[i]])[0, 1] for i in range(len(sample))])
+    check("single_row_equals_batch", np.allclose(batch, single, rtol=0, atol=1e-10))
+    check("inference_keeps_every_row", len(pipeline.predict(sample)) == len(sample))
+    unseen = sample.copy()
+    unseen["person_home_ownership"] = "UNSEEN_CATEGORY"
+    unseen["loan_intent"] = "UNSEEN_CATEGORY"
+    check("unseen_categories_accepted", np.isfinite(pipeline.predict_proba(unseen)).all())
+    missing = sample.copy()
+    missing[["person_emp_length", "loan_int_rate"]] = np.nan
+    check("missing_numeric_values_accepted", np.isfinite(pipeline.predict_proba(missing)).all())
+    check("input_not_modified", X.equals(original) and list(X.columns) == list(original.columns))
+    return pd.DataFrame(records, columns=config.PHASE4C_SCHEMAS["tabular_final_learned_state.csv"])
+
+
+def phase4c_implementation(roots):
+    """AST closure of the prediction-producing definitions and their config values."""
+    import ast
+    nodes = {}
+    for node in ast.parse((config.ROOT / "src/tabular.py").read_text(encoding="utf-8")).body:
+        names = ([node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else
+                 [t.id for t in node.targets if isinstance(t, ast.Name)] if isinstance(node, ast.Assign) else [])
+        for name in names:
+            nodes.setdefault(name, node)
+    pending, seen, values = list(roots), {}, {}
+    while pending:
+        name = pending.pop()
+        if name in seen or name not in nodes:
+            continue
+        seen[name] = ast.dump(nodes[name], include_attributes=False)
+        for child in ast.walk(nodes[name]):
+            if isinstance(child, ast.Name) and child.id in nodes:
+                pending.append(child.id)
+            if isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name) and child.value.id == "config":
+                value = getattr(config, child.attr)
+                values[child.attr] = child.attr if isinstance(value, Path) else parameter_metadata(value)
+    return {"definitions": fingerprint(seen), "configuration": fingerprint(values),
+            "supporting_modules": {m: fingerprint(ast.dump(ast.parse((config.ROOT / "src" / (m + ".py")).read_text(encoding="utf-8")),
+                                                           include_attributes=False)) for m in ("data", "stats_utils")}}
+
+
+def phase4c_official(name):
+    return selection_read_csv(config.RESULTS_DIR / name)
+
+
+_PHASE4C_GATE_PASSED = set()
+
+
+def phase4c_gate(fast):
+    """Upstream selection gate. Full mode also requires valid 4.6/4.7 evidence."""
+    chosen = {
+        "imputer": phase4c_official("tabular_imputation_selection.csv").selected_imputer.iloc[0],
+        "outlier": phase4c_official("tabular_outlier_selection.csv").query("selected").treatment.iloc[0],
+        "scaler": phase4c_official("tabular_scaling_selection.csv").query("selected").scaler.iloc[0],
+        "encoding": phase4c_official("tabular_encoding_selection.csv").query("selected").candidate.iloc[0],
+        "selector": phase4c_official("tabular_selection_selection.csv").query("selected").candidate.iloc[0]}
+    require(chosen == config.PHASE4C_UPSTREAM, "Upstream selection gate: unexpected choices " + str(chosen))
+    key = (str(config.RESULTS_DIR), str(config.PROCESSED_DIR))
+    if not fast and key not in _PHASE4C_GATE_PASSED:
+        try:
+            verify_selection(False)
+        except (OSError, KeyError, ValueError) as error:
+            raise SafetyContractViolation("Upstream gate: Sections 4.6-4.7 evidence is not valid; run "
+                                          "scripts/phase4b_reproduce.py verify. Cause: " + str(error)) from error
+        _PHASE4C_GATE_PASSED.add(key)
+    return chosen
+
+
+def phase4c_require_stage(stage, fast):
+    """Sequential execution gate: the previous stage must be complete and valid."""
+    try:
+        return phase4c_verify(stage, fast)
+    except (OSError, KeyError, ValueError) as error:
+        raise SafetyContractViolation(f"Stage gate: '{stage}' is not complete and valid; run it first. "
+                                      f"Cause: {error}") from error
+
+
+def phase4c_data(fast):
+    frame, folds, _, upstream = encoding_context(fast, recover=False)
+    common = {"design": config.PHASE4C_DESIGN, "FAST": fast, "SEED": config.SEED,
+              "population": upstream["population"], "dependencies": upstream["dependencies"],
+              "environment": upstream["environment"], "python": upstream["python"],
+              "blas": upstream["blas"], "threads": upstream["threads"],
+              "upstream": {n: encoding_scientific_digest(phase4c_official(n)) for n in config.PHASE4C_UPSTREAM_FILES},
+              "implementation": phase4c_implementation(["phase4c_cv_unit", "phase4c_learned_state"])}
+    return frame, folds, json.loads(json.dumps(common))
+
+
+def phase4c_base(fast, stage):
+    return config.PROCESSED_DIR / ("fast" if fast else "full") / "phase4" / stage
+
+
+def phase4c_unit_read(base, item):
+    directory = Path(base) / "units" / fingerprint(item)
+    try:
+        meta = json.loads((directory / "meta.json").read_text())
+        require(meta["identity"] == item and meta["status"] == "complete" and meta["files"], "Unit identity")
+        tables = {}
+        for name, info in meta["files"].items():
+            path = directory / (name + ".csv")
+            require(sha256_file(path) == info["sha256"], "Unit checksum")
+            table = selection_read_csv(path)
+            require(table.columns.tolist() == info["columns"] and len(table) == info["rows"], "Unit schema/count")
+            tables[name] = table
+        return tables
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def validate_phase4c_unit(tables, frame, validation, variant, fold):
+    require(set(tables) == {"cv", "predictions", "features", "diagnostics", "warnings"}, "Unit file set")
+    cv = tables["cv"]
+    require(cv.columns.tolist() == config.PHASE4C_SCHEMAS["tabular_imbalance_cv.csv"] and len(cv) == 1, "Unit CV schema")
+    row = cv.iloc[0]
+    require(row.variant == variant and row.fold == fold and row.status in ("valid", "invalid"), "Unit identity/outcome")
+    if row.status == "invalid":
+        require(pd.isna(row.f1_macro) and isinstance(row.reason, str) and bool(row.reason), "Failed unit contract")
+        return
+    trace = tables["predictions"]
+    truth = frame.loc[validation.index, config.CREDIT_TARGET].to_numpy()
+    require(trace.row_id.tolist() == validation.index.tolist() and np.array_equal(trace.truth, truth) and
+            trace.prediction.isin([0, 1]).all() and trace.probability.between(0, 1).all(),
+            "Validation rows must be preserved, aligned and never resampled")
+    metrics = phase4c_metrics(trace.truth, trace.prediction, trace.probability)
+    require(all(metrics[m] == row[m] for m in config.PHASE4C_METRICS), "Saved metric arithmetic")
+    require(row.mean_proba_val == float(np.mean(trace.probability.to_numpy())), "Mean probability arithmetic")
+    before, after = (row.n0_train, row.n1_train), (row.n0_after_sampler, row.n1_after_sampler)
+    if variant in ("None", "class_weight"):
+        require(after == before and row.n_synthetic == 0, "No resampling expected")
+    elif variant == "RUS":
+        require(after == (min(before), min(before)) and row.n_synthetic == 0, "Under-sampling counts")
+    else:
+        require(row.n_synthetic > 0 and sum(after) == sum(before) + row.n_synthetic and
+                (variant == "ADASYN" or after[0] == after[1]), "Over-sampling counts")
+        require(len(tables["diagnostics"]) >= 1, "Missing invalid-category diagnostics")
+
+
+def select_imbalance(cv, fast=False):
+    """Highest mean macro-F1 minus 0.005; first admissible variant in fixed order."""
+    variants = list(config.PHASE4C_VARIANTS)
+    summary = candidate_fold_summary(cv, "variant", variants, "None")
+    maximum = float(summary["mean"].max())
+    qualifying = summary.loc[summary.eligible & ((maximum - summary["mean"]) <= config.PHASE4C_TOLERANCE), "candidate"].tolist()
+    chosen = next(v for v in variants if v in qualifying)
+    table = pd.DataFrame([{"candidate": r.candidate, "simplicity_rank": variants.index(r.candidate) + 1,
+                           "mean_f1": r.mean, "std_f1": r.std, "accepted": r.candidate in qualifying and not fast,
+                           "selected": r.candidate == chosen and not fast,
+                           "reason": r.reason if not r.eligible else ("smoke_provisional_only" if fast else "")}
+                          for r in summary.itertuples(index=False)],
+                         columns=config.PHASE4C_SCHEMAS["tabular_imbalance_selection.csv"])
+    return table, chosen
+
+
+def phase4c_variant(imbalance, fast):
+    """The 4.8 winner. In smoke mode it is only a provisional stand-in."""
+    _, chosen = select_imbalance(imbalance["tabular_imbalance_cv.csv"], fast)
+    if not fast:
+        selected = imbalance["tabular_imbalance_selection.csv"].query("selected").candidate.tolist()
+        require(selected == [chosen], "Official imbalance selection differs from its CV results")
+    return chosen
+
+
+def final_config_table(imbalance, fast):
+    variant = phase4c_variant(imbalance, fast)
+    imputation = phase4c_official("tabular_imputation_summary.csv")
+    outlier = phase4c_official("tabular_outlier_selection.csv")
+    scaling = phase4c_official("tabular_scaling_selection.csv")
+    encoding = phase4c_official("tabular_encoding_selection.csv")
+    selector = phase4c_official("tabular_selection_selection.csv")
+    selected = imbalance["tabular_imbalance_selection.csv"]
+    versions = {n: importlib.metadata.version(n) for n in ("scikit-learn", "imbalanced-learn")}
+    records = []
+    def add(section, step, option, parameters, criterion, mean, std, n, tie, decisions, design):
+        records.append(dict(zip(config.PHASE4C_SCHEMAS["tabular_final_config.csv"],
+            (section, step, option, json.dumps(parameters, sort_keys=True), criterion, mean, std, n, tie,
+             decisions, design, versions["scikit-learn"], versions["imbalanced-learn"], config.SEED))))
+    def pick(table, column, name, mean="mean_f1_macro", std="std_f1_macro"):
+        row = table.loc[table[column].eq(name)].iloc[0]
+        return float(row[mean]), float(row[std]), bool(row[mean] < table[mean].max())
+    spec = config.PHASE4C_FINAL_SPEC
+    mean, std, tie = pick(encoding, "candidate", "F1-E1", "mean_f1", "std_f1")
+    add("4.6", "intent_grade", spec["feature_set"], {"formula": "loan_intent + '_' + loan_grade"},
+        "F1_macro", mean, std, len(encoding), tie, "G2-4;D6-1;D6-2", "V3.6")
+    add("4.0", "correlation_filter", "abs_correlation_gt_0.9", {"threshold": 0.9, "methods": ["pearson", "spearman"]},
+        "", np.nan, np.nan, 1, False, "A3", "V3.5")
+    row = imputation.loc[imputation.method.eq("mice")].iloc[0]
+    add("4.3", "imputer", spec["imputer"], {"max_iter": 10, "random_state": 42, "sample_posterior": False,
+        "artifact": "results/tabular_imputation_selection.csv"}, "NRMSE", float(row.mean_nrmse), float(row.std_nrmse),
+        int(imputation.eligible.sum()), False, "A4", "V3.5")
+    mean, std, tie = pick(outlier, "treatment", "Keep")
+    add("4.4", "outlier", spec["outlier"], {"artifact": "results/tabular_outlier_selection.csv"},
+        "F1_macro", mean, std, len(outlier), tie, "I-08", "V3.5")
+    mean, std, tie = pick(scaling, "scaler", "Standard")
+    add("4.5", "scaler", spec["scaler"], {"artifact": "results/tabular_scaling_selection.csv"},
+        "F1_macro", mean, std, len(scaling), tie, "P8", "V3.5")
+    mean, std, tie = pick(encoding, "candidate", "F1-E1", "mean_f1", "std_f1")
+    add("4.6", "encoder", spec["encoder"], {"original": {"handle_unknown": "ignore"},
+        "intent_grade": {"min_frequency": 0.01, "handle_unknown": "infrequent_if_exist"}},
+        "F1_macro", mean, std, len(encoding), tie, "D6-1;D6-8", "V3.6")
+    mean, std, tie = pick(selector, "candidate", "rfe-50", "mean_f1", "std_f1")
+    add("4.7", "selector", spec["selector"], {"k": spec["k"], "step": 0.1, "max_iter": 2000, "random_state": 42},
+        "F1_macro", mean, std, len(selector), tie, "D7-1;D7-2;D7-4", "V3.6")
+    winner = selected.loc[selected.candidate.eq(variant)].iloc[0]
+    tie = bool(winner.mean_f1 < selected.mean_f1.max())
+    add("4.8", "imbalance", variant, config.PHASE4C_SAMPLERS.get(variant, {"class_weight": "balanced"} if variant == "class_weight" else {}),
+        "F1_macro", float(winner.mean_f1), float(winner.std_f1), len(selected), tie, "D8-1;D8-2;D8-3", "V3.6")
+    add("4.9", "classifier", "LogisticRegression", {"max_iter": 2000, "random_state": 42,
+        "class_weight": "balanced" if variant == "class_weight" else None},
+        "F1_macro", float(winner.mean_f1), float(winner.std_f1), 1, False, "D9-1;D9-3", "V3.6")
+    return pd.DataFrame(records, columns=config.PHASE4C_SCHEMAS["tabular_final_config.csv"])
+
+
+def pipeline_spec_from_config(table):
+    """Rebuild specification and variant from the frozen configuration file."""
+    require(table.columns.tolist() == config.PHASE4C_SCHEMAS["tabular_final_config.csv"] and table.step.is_unique,
+            "Configuration schema")
+    rows = table.set_index("step")
+    option = rows.option.to_dict()
+    parameters = {step: json.loads(text) for step, text in rows.parameters.items()}
+    spec = {"feature_set": option["intent_grade"], "imputer": option["imputer"], "outlier": option["outlier"],
+            "scaler": option["scaler"], "encoder": option["encoder"], "selector": option["selector"],
+            "k": parameters["selector"]["k"]}
+    require(spec == config.PHASE4C_FINAL_SPEC, "Configuration file differs from the selected procedures")
+    variant = option["imbalance"]
+    pipeline = phase4c_pipeline(spec, variant)
+    effective = pipeline.named_steps["classifier"].get_params()
+    require(all(effective[k] == v for k, v in parameters["classifier"].items()), "Classifier parameters differ")
+    if "sampler" in pipeline.named_steps:
+        effective = pipeline.named_steps["sampler"].get_params()
+        require(all(effective[k] == v for k, v in parameters["imbalance"].items()), "Sampler parameters differ")
+    return spec, variant
+
+
+def ablation_rows(spec, variant):
+    """(row, replaced step, baseline, spec, variant, same_as_a0) for A1-A7 and AB."""
+    rows = []
+    for name, step, baseline, changes in config.PHASE4C_ABLATION:
+        changed = dict(spec, **{k: v for k, v in changes.items() if k != "variant"})
+        changed_variant = changes.get("variant", variant)
+        rows.append((name, step, baseline, changed, changed_variant, changed == spec and changed_variant == variant))
+    return rows
+
+
+def phase4c_cv_item(common, section, label, spec, variant, fold):
+    return dict(common, unit=f"{section}/{label}/{fold}", spec=dict(spec), variant=variant, fold=fold)
+
+
+def phase4c_stage(stage, fast):
+    """Plan, computation, validation and assembly of one cross-validation stage."""
+    require(stage in ("imbalance", "final", "ablation"), "Unknown stage")
+    frame, folds, common = phase4c_data(fast)
+    base = phase4c_base(fast, stage)
+    X = frame.drop(columns=config.CREDIT_TARGET)
+    split = {fold: (train, validation) for fold, train, validation in iter_manifest_folds(X, folds)}
+    spec = config.PHASE4C_FINAL_SPEC
+    result = {"base": base, "common": common, "frame": frame, "folds": folds, "prepare": lambda: None}
+
+    def compute(item):
+        if item["unit"].startswith("final/"):
+            saved = selection_read_csv(base / "results/tabular_final_config.csv")
+            require(pipeline_spec_from_config(saved) == (item["spec"], item["variant"]),
+                    "Reproduction run must use the pipeline of the configuration file")
+        if item["unit"] == "final/learned_state":
+            return {"learned_state": phase4c_learned_state(frame, item["spec"], item["variant"])}
+        train, validation = split[item["fold"]]
+        return phase4c_cv_unit(frame, train, validation, item["spec"], item["variant"], item["fold"])
+
+    def validate(item, tables):
+        if item["unit"] == "final/learned_state":
+            require(set(tables) == {"learned_state"} and tables["learned_state"].columns.tolist() ==
+                    config.PHASE4C_SCHEMAS["tabular_final_learned_state.csv"], "Learned-state unit")
+            return
+        validate_phase4c_unit(tables, frame, split[item["fold"]][1], item["variant"], item["fold"])
+        if stage != "imbalance":
+            require(tables["cv"].status.eq("valid").all(), "Required pipeline failed: " + str(tables["cv"].reason.iloc[0]))
+
+    result.update(compute=compute, validate=validate)
+
+    if stage == "imbalance":
+        result["identity"] = dict(common, stage=stage, variants=list(config.PHASE4C_VARIANTS))
+        result["plan"] = [phase4c_cv_item(common, "imbalance", v, spec, v, f)
+                          for v in config.PHASE4C_VARIANTS for f in range(1, 6)]
+
+        def assemble(tables):
+            cv = pd.concat([t["cv"] for t in tables], ignore_index=True)
+            diagnostics = [t["diagnostics"] for t in tables if len(t["diagnostics"])]
+            diagnostics = (pd.concat(diagnostics, ignore_index=True) if diagnostics else
+                           pd.DataFrame(columns=config.PHASE4C_SCHEMAS["tabular_imbalance_diagnostics.csv"]))
+            selection, _ = select_imbalance(cv, fast)
+            if not fast:
+                official = phase4c_official("tabular_selection_cv.csv")
+                official = official.loc[official.candidate.eq("rfe-50")].sort_values("fold").f1_macro.to_numpy()
+                none = cv.loc[cv.variant.eq("None")].sort_values("fold").f1_macro.to_numpy()
+                require(np.array_equal(none, official), "Variant None must reproduce the Section 4.7 winner fold by fold")
+            return {"tabular_imbalance_cv.csv": cv, "tabular_imbalance_diagnostics.csv": diagnostics,
+                    "tabular_imbalance_selection.csv": selection}
+        result["assemble"] = assemble
+        return result
+
+    imbalance = phase4c_require_stage("imbalance", fast)
+    configuration = final_config_table(imbalance, fast)
+    variant = phase4c_variant(imbalance, fast)
+    winner = imbalance["tabular_imbalance_cv.csv"].query("variant == @variant").sort_values("fold")
+
+    if stage == "final":
+        result["identity"] = dict(common, stage=stage, variant=variant,
+                                  configuration=encoding_scientific_digest(configuration))
+        path = base / "results/tabular_final_config.csv"
+        frozen_spec, frozen_variant = pipeline_spec_from_config(configuration)
+
+        def prepare():
+            # The configuration is written before the reproduction run reads it.
+            write_csv(path, configuration)
+        result["prepare"] = prepare
+        result["plan"] = [phase4c_cv_item(common, "final", "pipeline", frozen_spec, frozen_variant, f)
+                          for f in range(1, 6)]
+        result["plan"].append(dict(common, unit="final/learned_state", spec=dict(frozen_spec), variant=frozen_variant))
+
+        def assemble(tables):
+            saved = selection_read_csv(path)
+            require(pipeline_spec_from_config(saved) == (frozen_spec, frozen_variant) and
+                    encoding_scientific_digest(saved) == encoding_scientific_digest(configuration), "Configuration changed")
+            cv = pd.concat([t["cv"] for t in tables[:5]], ignore_index=True)
+            require(np.array_equal(cv.f1_macro.to_numpy(), winner.f1_macro.to_numpy()),
+                    "Pipeline from the configuration file does not reproduce the Section 4.8 winner")
+            state = tables[5]["learned_state"].copy()
+            state["value"] = state.value.astype(str)
+            frequency = pd.concat([t["features"] for t in tables[:5]]).groupby("feature", sort=False).selected.sum()
+            extra = [{"step": "selector", "item": f, "state": "n_folds_selected_cv", "value": str(int(n))}
+                     for f, n in frequency.items()]
+            earlier = phase4c_official("tabular_selection_stability.csv")
+            earlier = earlier.loc[earlier.method.eq("rfe") & earlier.k.eq(0.5)]
+            extra += [{"step": "selector", "item": f, "state": "n_folds_selected_section_4_7", "value": str(int(n))}
+                      for f, n in zip(earlier.attribute, earlier.n_folds_selected)]
+            if not fast:
+                require(all(int(frequency.get(f, 0)) == int(n) for f, n in zip(earlier.attribute, earlier.n_folds_selected)),
+                        "Fold selection frequencies differ from Section 4.7")
+            for column, scores in (("f1_section_4_8_winner", winner.f1_macro),
+                                   ("f1_pipeline_from_config_file", cv.f1_macro)):
+                extra += [{"step": "reproduction", "item": f"fold_{f}", "state": column, "value": repr(float(v))}
+                          for f, v in enumerate(scores, 1)]
+            state = pd.concat([state, pd.DataFrame(extra)], ignore_index=True)
+            return {"tabular_final_config.csv": configuration, "tabular_final_learned_state.csv": state}
+        result["assemble"] = assemble
+        return result
+
+    final = phase4c_require_stage("final", fast)
+    spec, variant = pipeline_spec_from_config(final["tabular_final_config.csv"])
+    rows = ablation_rows(spec, variant)
+    result["identity"] = dict(common, stage=stage, variant=variant,
+                              configuration=encoding_scientific_digest(final["tabular_final_config.csv"]))
+    # A7 is exactly the Section 4.8 'None' variant, so its units are reused.
+    result["plan"] = [phase4c_cv_item(common, "ablation", name, changed, changed_variant, f)
+                      for name, step, _, changed, changed_variant, same in rows
+                      if not same and name != "A7" for f in range(1, 6)]
+
+    def reused(stage_name, label, spec_, variant_, fold):
+        item = phase4c_cv_item(common, stage_name, label, spec_, variant_, fold)
+        tables = phase4c_unit_read(phase4c_base(fast, stage_name), item)
+        require(tables is not None, "Missing reused unit: " + item["unit"])
+        validate_phase4c_unit(tables, frame, split[fold][1], variant_, fold)
+        return tables["cv"]
+
+    def assemble(tables):
+        own = {(i["unit"].split("/")[1], i["fold"]): t["cv"] for i, t in zip(result["plan"], tables)}
+        a0 = pd.concat([reused("final", "pipeline", spec, variant, f) for f in range(1, 6)], ignore_index=True)
+        require(np.array_equal(a0.f1_macro.to_numpy(), winner.f1_macro.to_numpy()), "A0 must equal the 4.8 winner")
+        records, mean_delta = [], {}
+        def add(row, step, baseline, fold, f1, auc, d1, d2, same):
+            records.append(dict(zip(config.PHASE4C_SCHEMAS["tabular_ablation_cv.csv"],
+                                    (row, step, baseline, fold, f1, auc, d1, d2, same))))
+        for f in range(1, 6):
+            add("A0", "none", "final pipeline", f, a0.f1_macro[f - 1], a0.roc_auc[f - 1], np.nan, np.nan, False)
+        for name, step, baseline, changed, changed_variant, same in rows:
+            if same:
+                for f in range(1, 6):
+                    add(name, step, baseline, f, np.nan, np.nan, np.nan, np.nan, True)
+                continue
+            cv = pd.concat([reused("imbalance", "None", changed, "None", f) if name == "A7" else own[name, f]
+                            for f in range(1, 6)], ignore_index=True)
+            d1 = a0.f1_macro.to_numpy() - cv.f1_macro.to_numpy()
+            d2 = a0.roc_auc.to_numpy() - cv.roc_auc.to_numpy()
+            mean_delta[name] = (float(np.mean(d1)), float(np.mean(d2)))
+            for f in range(1, 6):
+                add(name, step, baseline, f, cv.f1_macro[f - 1], cv.roc_auc[f - 1], d1[f - 1], d2[f - 1], False)
+        require("AB" in mean_delta, "Baseline pipeline must differ from the final pipeline")
+        total = mean_delta["AB"]
+        parts = [v for k, v in mean_delta.items() if k != "AB"]
+        summed = (float(sum(v[0] for v in parts)), float(sum(v[1] for v in parts)))
+        for name, value in (("T", total), ("sum_delta", summed),
+                            ("residual", (summed[0] - total[0], summed[1] - total[1]))):
+            add(name, "summary", "", "mean", np.nan, np.nan, value[0], value[1], False)
+        table = pd.DataFrame(records, columns=config.PHASE4C_SCHEMAS["tabular_ablation_cv.csv"])
+        table["fold"] = table.fold.astype(str)
+        return {"tabular_ablation_cv.csv": table}
+    result["assemble"] = assemble
+    return result
+
+
+def phase4c_publish(base, fast, tables, supersede=None):
+    """Write stage results; official full results are written once."""
+    for name, table in tables.items():
+        require(table.columns.tolist() == config.PHASE4C_SCHEMAS[name], "Result schema: " + name)
+    if not fast:
+        for name, table in tables.items():
+            path = config.RESULTS_DIR / name
+            if path.exists() and encoding_scientific_digest(selection_read_csv(path)) != encoding_scientific_digest(table):
+                require(supersede is not None, "Existing official result differs; preserved for review: " + name)
+                atomic_bytes(Path(supersede) / name, path.read_bytes())
+                path.unlink()
+    payloads = {}
+    for name, table in tables.items():
+        path = base / "results" / name
+        write_csv(path, table)
+        payloads[name] = {"sha256": sha256_file(path), "science": encoding_scientific_digest(table)}
+        if not fast:
+            official = config.RESULTS_DIR / name
+            if not official.exists():
+                write_csv(official, table)
+    return payloads
+
+
+def phase4c_check_published(base, fast, completion, tables):
+    for name, table in tables.items():
+        path, info = base / "results" / name, completion["results"][name]
+        science = encoding_scientific_digest(table)
+        require(sha256_file(path) == info["sha256"] and science == info["science"] and
+                encoding_scientific_digest(selection_read_csv(path)) == science, "Saved result differs from units: " + name)
+        if not fast:
+            require(encoding_scientific_digest(phase4c_official(name)) == science, "Official result differs: " + name)
+
+
+def phase4c_run(stage, fast=False):
+    """Compute missing units and publish one stage; rerunning resumes."""
+    started = time.perf_counter()
+    phase4c_gate(fast)
+    plan = phase4c_stage(stage, fast)
+    base, mode = plan["base"], "smoke" if fast else "full"
+    with selection_writer(base):
+        preserve_outdated_section(base, plan["identity"])
+        plan["prepare"]()
+        tables, attempts = [], []
+        for index, item in enumerate(plan["plan"], 1):
+            unit_started = time.perf_counter()
+            cached = phase4c_unit_read(base, item)
+            hit = cached is not None
+            if not hit:
+                encoding_progress(base, f"{stage} {mode} START {index}/{len(plan['plan'])} {item['unit']}")
+                computed = plan["compute"](item)
+                plan["validate"](item, computed)
+                encoding_unit_write(base, item, computed)
+                cached = phase4c_unit_read(base, item)
+                require(cached is not None, "Unit could not be read back: " + item["unit"])
+            plan["validate"](item, cached)
+            tables.append(cached)
+            attempts.append({"unit": item["unit"], "key": fingerprint(item), "cache_hit": hit})
+            encoding_progress(base, f"{stage} {mode} DONE {index}/{len(plan['plan'])} {item['unit']} "
+                                    f"cache_hit={hit} seconds={time.perf_counter() - unit_started:.1f}")
+        result = plan["assemble"](tables)
+        payloads = phase4c_publish(base, fast, result)
+        completion = {"status": "complete", "stage": stage, "FAST": fast, "identity": plan["identity"],
+                      "expected_units": len(plan["plan"]), "attempts": attempts, "results": payloads,
+                      "seconds": time.perf_counter() - started,
+                      "cv_compute_seconds": float(sum(t["cv"].compute_seconds.sum() for t in tables if "cv" in t))}
+        write_json(base / "completion.json", completion)
+        encoding_progress(base, f"{stage} {mode} COMPLETE units={len(plan['plan'])} "
+                                f"cache_hits={sum(a['cache_hit'] for a in attempts)} seconds={completion['seconds']:.1f}")
+    if stage == "final":
+        phase4c_print_final(base, result)
+    return phase4c_verify(stage, fast)
+
+
+def phase4c_verify(stage, fast=False):
+    """Rebuild a stage from its saved units without fitting any model."""
+    phase4c_gate(fast)
+    plan = phase4c_stage(stage, fast)
+    base = plan["base"]
+    completion = json.loads((base / "completion.json").read_text())
+    require(completion["identity"] == plan["identity"] and completion["status"] == "complete" and
+            completion["FAST"] is fast and
+            [(a["unit"], a["key"]) for a in completion["attempts"]] ==
+            [(i["unit"], fingerprint(i)) for i in plan["plan"]], f"{stage}: completion identity or unit manifest")
+    tables = []
+    for item in plan["plan"]:
+        unit = phase4c_unit_read(base, item)
+        require(unit is not None, "Missing/corrupt unit; rerun to recover " + item["unit"])
+        plan["validate"](item, unit)
+        tables.append(unit)
+    result = plan["assemble"](tables)
+    phase4c_check_published(base, fast, completion, result)
+    print(f"PHASE4C_VERIFY_PASS stage={stage} mode={'smoke' if fast else 'full'} units={len(plan['plan'])} no_refits=True", flush=True)
+    return dict(result, completion=completion)
+
+
+def phase4c_print_final(base, result):
+    path = base / "results/tabular_final_config.csv"
+    print(result["tabular_final_config.csv"][["section", "step", "option", "criterion", "cv_mean", "tie_rule_applied"]]
+          .to_string(index=False))
+    print("tabular_final_config.csv SHA-256:", sha256_file(path))
+    state = result["tabular_final_learned_state.csv"]
+    print(state.loc[state.step.eq("reproduction")].pivot(index="item", columns="state", values="value").to_string(),
+          flush=True)
+
+
+def ensure_phase4c(stage, fast=False):
+    """Verify a stage, computing it first when its evidence is missing or stale."""
+    try:
+        return phase4c_verify(stage, fast)
+    except (OSError, KeyError, ValueError):
+        return phase4c_run(stage, fast)
+
+
+# --- Holdout evaluation -----------------------------------------------------
+
+def holdout_roles(variant):
+    return (["primary", "dummy", "random_forest"] +
+            ["imbalance_" + v for v in config.PHASE4C_VARIANTS if v != variant] + ["baseline_ab"])
+
+
+def holdout_plan_table(variant):
+    """The preregistered evaluation plan, printed before the holdout is read."""
+    rows = []
+    for role in holdout_roles(variant):
+        if role == "primary":
+            row = ("final pipeline + LogisticRegression", variant, "primary conclusion")
+        elif role == "dummy":
+            row = ("DummyClassifier(most_frequent)", "None", "floor and implementation check")
+        elif role == "random_forest":
+            row = (f"final preprocessing + RandomForestClassifier({config.PHASE4C_FOREST_TREES})", variant,
+                   "descriptive; not a fair model-family comparison")
+        elif role == "baseline_ab":
+            row = ("all-baseline pipeline (AB) + LogisticRegression", "None", "selected vs default preprocessing")
+        else:
+            row = ("final preprocessing + LogisticRegression", role[len("imbalance_"):],
+                   "remaining imbalance variant on the unresampled test set")
+        rows.append(dict(zip(("role", "model", "imbalance", "purpose"), (role,) + row)))
+    return pd.DataFrame(rows)
+
+
+def holdout_model(role, variant):
+    if role == "primary":
+        return phase4c_pipeline(config.PHASE4C_FINAL_SPEC, variant)
+    if role == "random_forest":
+        return phase4c_pipeline(config.PHASE4C_FINAL_SPEC, variant, "forest")
+    if role == "baseline_ab":
+        changes = next(c for name, _, _, c in config.PHASE4C_ABLATION if name == "AB")
+        spec = dict(config.PHASE4C_FINAL_SPEC, **{k: v for k, v in changes.items() if k != "variant"})
+        return phase4c_pipeline(spec, changes["variant"])
+    require(role.startswith("imbalance_"), "Unknown holdout role: " + role)
+    return phase4c_pipeline(config.PHASE4C_FINAL_SPEC, role[len("imbalance_"):])
+
+
+def holdout_predictions(train, labels, test, truth, variant, log=lambda message: None):
+    """Fit every planned model once on `train` and predict `test` once."""
+    frames, failures = [], {}
+    for role in holdout_roles(variant):
+        started = time.perf_counter()
+        if role == "dummy":
+            model = DummyClassifier(strategy="most_frequent").fit(np.zeros((len(train), 1)), labels)
+            blank = np.zeros((len(test), 1))
+            prediction, probability = model.predict(blank), model.predict_proba(blank)[:, 1]
+        else:
+            try:
+                prediction, probability = candidate_predictions(holdout_model(role, variant), train, labels, test)
+            except CandidateFailure as error:
+                require(role != "primary", "Primary holdout model failed: " + str(error))
+                failures[role] = str(error)
+                log(f"holdout {role} FAILED: {error}")
+                continue
+        frames.append(pd.DataFrame({"row_id": test.index, "role": role, "y_true": truth.to_numpy(),
+                                    "y_pred": prediction, "proba": probability}))
+        log(f"holdout DONE {role} seconds={time.perf_counter() - started:.1f}")
+    return pd.concat(frames, ignore_index=True), failures
+
+
+def bootstrap_holdout(truth, models, B=None, seed=42, reference="primary"):
+    """Paired percentile bootstrap of fixed predictions; numpy only, no refit.
+
+    `models` maps role -> (predicted labels, class-1 probabilities). Every model
+    uses the same resampled rows. Resamples with a single class leave the metrics
+    undefined: they are counted and excluded.
+    """
+    B = config.PHASE4C_BOOTSTRAP_B if B is None else B
+    truth = np.asarray(truth).astype(int)
+    require(reference in models and B > 0 and set(np.unique(truth)) <= {0, 1}, "Bootstrap input")
+    n = len(truth)
+    prepared = {}
+    for role, (prediction, probability) in models.items():
+        prediction, probability = np.asarray(prediction).astype(int), np.asarray(probability, dtype=float)
+        require(len(prediction) == len(probability) == n, "Bootstrap row alignment")
+        values, group = np.unique(probability, return_inverse=True)
+        prepared[role] = (prediction, group.reshape(-1), len(values))
+
+    def ratio(a, b):
+        return a / b if b > 0 else 0.0
+
+    def metrics(weight, role):
+        prediction, group, size = prepared[role]
+        table = np.bincount(2 * truth + prediction, weights=weight, minlength=4)
+        tn, fp, fn, tp = table
+        p1, r1, f1 = ratio(tp, tp + fp), ratio(tp, tp + fn), ratio(2 * tp, 2 * tp + fp + fn)
+        p0, r0, f0 = ratio(tn, tn + fn), ratio(tn, tn + fp), ratio(2 * tn, 2 * tn + fn + fp)
+        positive = np.bincount(group, weights=weight * truth, minlength=size)
+        negative = np.bincount(group, weights=weight * (1 - truth), minlength=size)
+        below = np.cumsum(negative) - negative
+        auc = float(positive @ (below + negative / 2)) / (positive.sum() * negative.sum())
+        return ((p0 + p1) / 2, (r0 + r1) / 2, (f0 + f1) / 2, auc, p1, r1)
+
+    require(0 < truth.sum() < n, "Both classes required")
+    point = {role: np.array(metrics(np.ones(n), role)) for role in prepared}
+    rng = np.random.default_rng(seed)
+    draws = {role: [] for role in prepared}
+    undefined = 0
+    for _ in range(B):
+        weight = np.bincount(rng.integers(0, n, n), minlength=n).astype(float)
+        positives = weight @ truth
+        if positives == 0 or positives == n:
+            undefined += 1
+            continue
+        for role in prepared:
+            draws[role].append(metrics(weight, role))
+    require(undefined < B, "Every bootstrap resample was undefined")
+    draws = {role: np.array(v) for role, v in draws.items()}
+    targets = [(role, point[role], draws[role]) for role in prepared]
+    targets += [(f"diff:{role}-{reference}", point[role] - point[reference], draws[role] - draws[reference])
+                for role in prepared if role != reference]
+    records = []
+    for target, estimate, sample in targets:
+        low, high = np.percentile(sample, [2.5, 97.5], axis=0)
+        for i, metric in enumerate(config.PHASE4C_METRICS):
+            records.append({"target": target, "metric": metric, "estimate": float(estimate[i]),
+                            "ci_low": float(low[i]), "ci_high": float(high[i]), "B": B, "n_undefined": undefined})
+    return pd.DataFrame(records, columns=config.PHASE4C_SCHEMAS["tabular_holdout_bootstrap.csv"])
+
+
+def holdout_split_ids():
+    split = pd.read_csv(config.PROCESSED_DIR / "credit_split.csv")
+    return sorted(split.loc[split.split.eq("holdout"), "row_id"].tolist())
+
+
+def holdout_expected_ids(fast):
+    """Evaluation row IDs without reading any holdout feature.
+
+    Smoke never touches the real holdout: fold 5 of the smoke sample stands in.
+    """
+    if not fast:
+        return holdout_split_ids()
+    frame, folds = load_development()
+    ids = make_sample_ids(frame, folds)
+    return sorted(ids[folds.loc[ids].eq(5).to_numpy()].tolist())
+
+
+def holdout_integrity():
+    """Byte-level checksum of the holdout file; no feature is parsed."""
+    name = "data/processed/full/credit_holdout.csv"
+    path = config.PROCESSED_DIR / "full/credit_holdout.csv"
+    require(canonical_text_sha256(path) == config.PHASE4_PHASE2_CANONICAL_HASHES[name], "Holdout integrity")
+    return path
+
+
+def holdout_load(fast):
+    """Training data and evaluation features. The only holdout feature access."""
+    frame, folds = load_development()
+    if fast:
+        ids = make_sample_ids(frame, folds)
+        frame, folds = frame.loc[ids], folds.loc[ids]
+        train, test = frame.loc[folds.ne(5)], frame.loc[folds.eq(5)]
+    else:
+        train = frame
+        test = pd.read_csv(holdout_integrity(), index_col="row_id", float_precision="round_trip")[list(frame.columns)]
+    require(set(test.index) == set(holdout_expected_ids(fast)) and test.index.is_unique and
+            set(train.index).isdisjoint(test.index), "Holdout split identity")
+    target = config.CREDIT_TARGET
+    return train.drop(columns=target), train[target], test.drop(columns=target), test[target]
+
+
+def holdout_identity(fast, configuration, variant):
+    frame, folds, common = phase4c_data(fast)
+    identity = {k: common[k] for k in ("design", "FAST", "SEED", "population", "dependencies", "environment",
+                                       "python", "blas", "threads")}
+    identity.update(section="4.10-holdout", configuration=encoding_scientific_digest(configuration),
+                    plan=fingerprint(holdout_plan_table(variant)[["role", "imbalance"]].to_dict("records")),
+                    evaluation_ids=fingerprint(holdout_expected_ids(fast)),
+                    holdout_sha256=None if fast else config.PHASE4_PHASE2_CANONICAL_HASHES["data/processed/full/credit_holdout.csv"],
+                    implementation=phase4c_implementation(["holdout_predictions", "holdout_load"]))
+    return json.loads(json.dumps(identity))
+
+
+def holdout_state(base, identity, fast, variant):
+    """('absent'|'valid'|'mismatch', predictions, meta) for the saved artifact."""
+    path, meta_path = base / "predictions.csv", base / "predictions.meta.json"
+    if not path.is_file() and not meta_path.is_file():
+        return "absent", None, None
+    try:
+        meta = json.loads(meta_path.read_text())
+        require(meta["identity"] == identity and meta["status"] == "complete" and
+                sha256_file(path) == meta["sha256"], "Prediction identity/checksum")
+        table = selection_read_csv(path)
+        require(table.columns.tolist() == ["row_id", "role", "y_true", "y_pred", "proba"], "Prediction schema")
+        expected = holdout_expected_ids(fast)
+        roles = [r for r in holdout_roles(variant) if r not in meta["failures"]]
+        require(table.role.drop_duplicates().tolist() == roles, "Prediction roles")
+        truth = None
+        for role in roles:
+            part = table.loc[table.role.eq(role)]
+            require(sorted(part.row_id.tolist()) == expected and part.y_pred.isin([0, 1]).all() and
+                    part.proba.between(0, 1).all(), "Prediction rows/domain: " + role)
+            current = part[["row_id", "y_true"]].reset_index(drop=True)
+            require(truth is None or current.equals(truth), "Models must share rows and labels")
+            truth = current
+        if not fast:
+            require((int(truth.y_true.eq(0).sum()), int(truth.y_true.eq(1).sum())) == config.PHASE4C_HOLDOUT_COUNTS,
+                    "Holdout class counts")
+        return "valid", table, meta
+    except (OSError, ValueError, KeyError, TypeError):
+        return "mismatch", None, None
+
+
+def holdout_tables(predictions, variant):
+    """Metrics, Dummy arithmetic check and bootstrap from fixed predictions."""
+    plan = holdout_plan_table(variant).set_index("role")
+    records, models, truth = [], {}, None
+    for role in holdout_roles(variant):
+        part = predictions.loc[predictions.role.eq(role)]
+        if not len(part):
+            records.append(dict(role=role, model=plan.at[role, "model"], n=0,
+                                **{m: np.nan for m in config.PHASE4C_METRICS}))
+            continue
+        truth = part.y_true.to_numpy()
+        models[role] = (part.y_pred.to_numpy(), part.proba.to_numpy())
+        label = plan.at[role, "model"] + (" [" + plan.at[role, "imbalance"] + "]" if role != "dummy" else "")
+        records.append(dict(role=role, model=label, n=len(part),
+                            **phase4c_metrics(truth, part.y_pred, part.proba)))
+    metrics = pd.DataFrame(records)[config.PHASE4C_SCHEMAS["tabular_holdout.csv"]]
+    pi0 = float(np.mean(truth == 0))
+    dummy = metrics.set_index("role").loc["dummy"]
+    require(np.allclose([dummy.p_macro, dummy.r_macro, dummy.f1_macro, dummy.roc_auc],
+                        [pi0 / 2, 0.5, pi0 / (1 + pi0), 0.5], rtol=1e-12, atol=0), "DummyClassifier arithmetic check")
+    return {"tabular_holdout.csv": metrics, "tabular_holdout_bootstrap.csv": bootstrap_holdout(truth, models)}
+
+
+def holdout_official_exists():
+    return any((config.RESULTS_DIR / n).exists() for n in config.PHASE4C_STAGE_RESULTS["holdout"])
+
+
+def holdout_present_official():
+    tables = {n: phase4c_official(n) for n in config.PHASE4C_STAGE_RESULTS["holdout"]}
+    for name, table in tables.items():
+        require(table.columns.tolist() == config.PHASE4C_SCHEMAS[name], "Official holdout schema")
+    print("Holdout: saved official results are presented; the prediction artifact is absent, so nothing was "
+          "recomputed or re-evaluated.", flush=True)
+    return dict(tables, completion={"status": "presented_official_only"})
+
+
+def holdout_frozen(fast):
+    """The configuration must be complete, verified and written before holdout."""
+    final = phase4c_require_stage("final", fast)
+    phase4c_require_stage("ablation", fast)
+    configuration = final["tabular_final_config.csv"]
+    _, variant = pipeline_spec_from_config(configuration)
+    path = (config.RESULTS_DIR if not fast else phase4c_base(fast, "final") / "results") / "tabular_final_config.csv"
+    require(encoding_scientific_digest(selection_read_csv(path)) == encoding_scientific_digest(configuration),
+            "Frozen configuration file differs")
+    print("Frozen configuration SHA-256:", sha256_file(path))
+    print("Preregistered evaluation plan:")
+    print(holdout_plan_table(variant).to_string(index=False), flush=True)
+    return configuration, variant
+
+
+def run_holdout(fast=False, reevaluate=None):
+    """One preregistered evaluation. Valid saved predictions are only reused."""
+    started = time.perf_counter()
+    require(reevaluate is None or (not fast and bool(reevaluate.strip())), "Re-evaluation needs a written reason (full mode)")
+    phase4c_gate(fast)
+    configuration, variant = holdout_frozen(fast)
+    base = phase4c_base(fast, "holdout")
+    identity = holdout_identity(fast, configuration, variant)
+    ledger_path = base / "ledger.json"
+    supersede = None
+    with selection_writer(base):
+        state, predictions, meta = holdout_state(base, identity, fast, variant)
+        ledger = json.loads(ledger_path.read_text()) if ledger_path.is_file() else []
+        evaluate = False
+        if reevaluate is not None:
+            require(bool(ledger) or holdout_official_exists(), "Nothing to re-evaluate; run without a reason")
+            evaluate = True
+        elif state != "valid":
+            if fast:
+                evaluate = True
+            elif state == "absent" and not holdout_official_exists() and not ledger:
+                require("isolated_reproduction" not in str(config.ROOT), "First evaluation is not allowed in an isolated copy")
+                evaluate = True
+            elif state == "absent" and holdout_official_exists():
+                return holdout_present_official()
+            else:
+                raise SafetyContractViolation(
+                    "Holdout predictions are lost or do not match the current evidence. Inspect first; re-evaluation "
+                    'needs your explicit approval: scripts/phase4c.py holdout --reevaluate-holdout "REASON"')
+        if evaluate:
+            if not fast:
+                holdout_integrity()  # fail before anything is recorded as an access
+            if reevaluate is not None:
+                supersede = base / ("superseded_" + str(time.time_ns()))
+                for name in ("predictions.csv", "predictions.meta.json"):
+                    if (base / name).is_file():
+                        atomic_bytes(supersede / name, (base / name).read_bytes())
+            entry = {"started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "FAST": fast,
+                     "reason": reevaluate or "first preregistered evaluation", "identity": fingerprint(identity),
+                     "status": "features_being_read"}
+            ledger.append(entry)
+            write_json(ledger_path, ledger)
+            encoding_progress(base, "holdout START " + entry["reason"])
+            train, labels, test, truth = holdout_load(fast)
+            predictions, failures = holdout_predictions(train, labels, test, truth, variant,
+                                                        lambda message: encoding_progress(base, message))
+            write_csv(base / "predictions.csv", predictions)
+            write_json(base / "predictions.meta.json", {"identity": identity, "status": "complete",
+                       "sha256": sha256_file(base / "predictions.csv"), "failures": failures})
+            entry["status"] = "predictions_saved"
+            write_json(ledger_path, ledger)
+            state, predictions, meta = holdout_state(base, identity, fast, variant)
+            require(state == "valid", "Saved holdout predictions failed validation")
+        else:
+            print("Holdout: reusing the saved predictions; no model was refitted.", flush=True)
+        tables = holdout_tables(predictions, variant)
+        payloads = phase4c_publish(base, fast, tables, supersede)
+        completion = {"status": "complete", "stage": "holdout", "FAST": fast, "identity": identity,
+                      "population": "smoke_stand_in" if fast else "holdout", "results": payloads,
+                      "predictions_sha256": meta["sha256"], "failed_roles": meta["failures"],
+                      "evaluated_now": evaluate, "ledger_entries": len(ledger),
+                      "seconds": time.perf_counter() - started}
+        write_json(base / "completion.json", completion)
+        encoding_progress(base, f"holdout COMPLETE evaluated_now={evaluate} seconds={completion['seconds']:.1f}")
+    return dict(tables, completion=completion)
+
+
+def verify_holdout(fast=False):
+    """Recompute metrics and bootstrap from saved predictions; no refit, no features."""
+    phase4c_gate(fast)
+    configuration, variant = holdout_frozen(fast)
+    base = phase4c_base(fast, "holdout")
+    identity = holdout_identity(fast, configuration, variant)
+    state, predictions, meta = holdout_state(base, identity, fast, variant)
+    if state == "absent" and not fast and holdout_official_exists():
+        return holdout_present_official()
+    require(state == "valid", "Holdout evidence is " + state)
+    completion = json.loads((base / "completion.json").read_text())
+    require(completion["identity"] == identity and completion["predictions_sha256"] == meta["sha256"], "Holdout completion")
+    tables = holdout_tables(predictions, variant)
+    phase4c_check_published(base, fast, completion, tables)
+    print(f"PHASE4C_VERIFY_PASS stage=holdout mode={'smoke' if fast else 'full'} no_refits=True", flush=True)
+    return dict(tables, completion=completion)
+
+
+def ensure_holdout(fast=False):
+    """Notebook entry point. It never performs the first real holdout evaluation."""
+    if fast:
+        try:
+            return verify_holdout(True)
+        except (OSError, KeyError, ValueError):
+            return run_holdout(True)
+    base = phase4c_base(False, "holdout")
+    require((base / "predictions.csv").is_file() or holdout_official_exists(),
+            "The holdout has not been evaluated. Run: scripts/phase4c.py holdout")
+    if (base / "predictions.csv").is_file() and not (base / "completion.json").is_file():
+        return run_holdout(False)
+    return verify_holdout(False)
+
+
+def phase4c_status(fast=False):
+    """Cache status without fitting anything."""
+    mode = "smoke" if fast else "full"
+    for stage in ("imbalance", "final", "ablation"):
+        base = phase4c_base(fast, stage)
+        try:
+            plan = phase4c_stage(stage, fast)
+        except (OSError, KeyError, ValueError) as error:
+            print(f"{stage} [{mode}]: waiting for the previous stage ({error})", flush=True)
+            continue
+        valid = sum(phase4c_unit_read(base, item) is not None for item in plan["plan"])
+        print(f"{stage} [{mode}]: valid_units={valid}/{len(plan['plan'])} "
+              f"completion={(base / 'completion.json').is_file()}", flush=True)
+    base = phase4c_base(fast, "holdout")
+    official = "" if fast else f" official_results={holdout_official_exists()}"
+    print(f"holdout [{mode}]: predictions={(base / 'predictions.csv').is_file()} "
+          f"completion={(base / 'completion.json').is_file()}{official}", flush=True)
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)

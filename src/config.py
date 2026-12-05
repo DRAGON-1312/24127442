@@ -476,8 +476,6 @@ PHASE4_ACCEPTED_SCIENCE = {'summary': {'columns': ['method',
 # Required at the completed tabular publication stage (not Phase 2 preparation).
 PHASE4_SELECTION_RESULTS = ['results/tabular_selection_'+n+'.csv' for n in ('scores','cv','stability','selection')] + ['results/tabular_pca_variance.csv']
 REQUIRED_RESULTS += PHASE4_SELECTION_RESULTS
-def required_results_for_phase(phase):
-    return list(REQUIRED_RESULTS) if phase >= 4 else [p for p in REQUIRED_RESULTS if p not in PHASE4_SELECTION_RESULTS]
 
 # Presentation only: two fixed Phase 3 result files store a few labels in Vietnamese.
 # The stored bytes stay unchanged; notebooks print the English text.
@@ -491,3 +489,64 @@ EDA_DISPLAY_LABELS = {
     LITTLE_STORED['not_rejected']: 'insufficient evidence to reject MCAR',
     'inf (đa cộng tuyến hoàn hảo)': 'inf (perfect multicollinearity)',
 }
+
+
+# Phase 4C: Sections 4.8-4.10 (Design V3.6).
+PHASE4C_DESIGN = "V3.6"
+PHASE4C_UPSTREAM = {'imputer': 'mice', 'outlier': 'Keep', 'scaler': 'Standard',
+                    'encoding': 'F1-E1', 'selector': 'rfe-50'}
+PHASE4C_FINAL_SPEC = {'feature_set': 'F1', 'imputer': 'mice', 'outlier': 'Keep', 'scaler': 'Standard',
+                      'encoder': 'E1', 'selector': 'rfe', 'k': 0.5}
+PHASE4C_VARIANTS = ('None', 'class_weight', 'RUS', 'SMOTE', 'ADASYN')  # fixed simplicity order
+PHASE4C_TOLERANCE = 0.005
+PHASE4C_SAMPLERS = {'RUS': {'sampling_strategy': 'auto', 'replacement': False, 'random_state': 42},
+                    'SMOTE': {'sampling_strategy': 'auto', 'k_neighbors': 5, 'random_state': 42},
+                    'ADASYN': {'sampling_strategy': 'auto', 'n_neighbors': 5, 'random_state': 42}}
+PHASE4C_BOOTSTRAP_B = 2000
+PHASE4C_FOREST_TREES = 200
+PHASE4C_HOLDOUT_COUNTS = (5065, 1418)
+PHASE4C_METRICS = ('p_macro', 'r_macro', 'f1_macro', 'roc_auc', 'p1', 'r1')
+# (row, replaced step, baseline label, replacement). A0 is the final pipeline.
+PHASE4C_ABLATION = (
+    ('A1', 'imputer', 'SimpleImputer(median)', {'imputer': 'median'}),
+    ('A2', 'outlier', 'Keep', {'outlier': 'Keep'}),
+    ('A3', 'scaler', 'StandardScaler', {'scaler': 'Standard'}),
+    ('A4', 'encoder', 'One-Hot', {'encoder': 'E1'}),
+    ('A5', 'feature_set', 'F0', {'feature_set': 'F0'}),
+    ('A6', 'selector', 'No Selection', {'selector': 'none'}),
+    ('A7', 'imbalance', 'None', {'variant': 'None'}),
+    ('AB', 'all', 'all baselines', {'imputer': 'median', 'outlier': 'Keep', 'scaler': 'Standard',
+                                    'encoder': 'E1', 'feature_set': 'F0', 'selector': 'none', 'variant': 'None'}))
+PHASE4C_UPSTREAM_FILES = ('tabular_imputation_summary.csv', 'tabular_imputation_selection.csv',
+                          'tabular_outlier_selection.csv', 'tabular_scaling_selection.csv',
+                          'tabular_encoding_selection.csv', 'tabular_selection_selection.csv',
+                          'tabular_selection_cv.csv', 'tabular_selection_stability.csv')
+PHASE4C_SCHEMAS = {
+    'tabular_imbalance_cv.csv': ['variant', 'fold', 'p_macro', 'r_macro', 'f1_macro', 'roc_auc', 'p1', 'r1',
+                                 'n0_train', 'n1_train', 'n0_after_sampler', 'n1_after_sampler', 'n_synthetic',
+                                 'mean_proba_val', 'pi1_train', 'convergence_warnings', 'compute_seconds',
+                                 'status', 'reason'],
+    'tabular_imbalance_diagnostics.csv': ['variant', 'fold', 'scope', 'attribute', 'encoder', 'n_cols_retained',
+                                          'rate_single', 'rate_block', 'rate_any'],
+    'tabular_imbalance_selection.csv': ['candidate', 'simplicity_rank', 'mean_f1', 'std_f1', 'accepted',
+                                        'selected', 'reason'],
+    'tabular_final_config.csv': ['section', 'step', 'option', 'parameters', 'criterion', 'cv_mean', 'cv_std',
+                                 'n_candidates', 'tie_rule_applied', 'decision_ids', 'design_version',
+                                 'sklearn_version', 'imblearn_version', 'seed'],
+    'tabular_final_learned_state.csv': ['step', 'item', 'state', 'value'],
+    'tabular_ablation_cv.csv': ['row', 'replaced_step', 'baseline', 'fold', 'f1_macro', 'roc_auc',
+                                'delta_f1_vs_a0', 'delta_auc_vs_a0', 'same_as_a0'],
+    'tabular_holdout.csv': ['role', 'model', 'p_macro', 'r_macro', 'f1_macro', 'roc_auc', 'p1', 'r1', 'n'],
+    'tabular_holdout_bootstrap.csv': ['target', 'metric', 'estimate', 'ci_low', 'ci_high', 'B', 'n_undefined']}
+PHASE4C_STAGE_RESULTS = {
+    'imbalance': ('tabular_imbalance_cv.csv', 'tabular_imbalance_diagnostics.csv', 'tabular_imbalance_selection.csv'),
+    'final': ('tabular_final_config.csv', 'tabular_final_learned_state.csv'),
+    'ablation': ('tabular_ablation_cv.csv',),
+    'holdout': ('tabular_holdout.csv', 'tabular_holdout_bootstrap.csv')}
+PHASE4C_RESULTS = ['results/' + n for n in PHASE4C_SCHEMAS]
+REQUIRED_RESULTS += PHASE4C_RESULTS
+
+
+def required_results_for_phase(phase):
+    later = [] if phase >= 4 else PHASE4_SELECTION_RESULTS + PHASE4C_RESULTS
+    return [p for p in REQUIRED_RESULTS if p not in later]
