@@ -118,7 +118,14 @@ def atomic_bytes(path, payload):
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
+        for attempt in range(6):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(.05 * (attempt + 1))
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -3475,9 +3482,19 @@ from scipy import sparse
 
 
 def encoding_scientific_digest(frame):
-    # VIF legitimately includes positive infinity. Preserve it as an explicit
-    # scientific token; do not alter Phase 4A's accepted canonicalization.
-    return scientific_digest(frame.replace({np.inf: "inf", -np.inf: "-inf"}))
+    """CSV semantics: fold may mix integer CV folds and descriptive identifiers.
+
+    Normalize only declared textual columns; numbers retain round-trip float64
+    precision. Byte checksums remain a separate artifact-integrity contract.
+    """
+    import io
+    text_columns = {c: str for c in ('fold', 'value', 'reason', 'diagnostic', 'attribute') if c in frame}
+    normalized = pd.read_csv(io.StringIO(frame.to_csv(index=False)),
+        float_precision='round_trip', keep_default_na=False, dtype=text_columns)
+    for c in ('f1_macro','mean_f1','std_f1','vif','r2'):
+        if c in normalized:
+            normalized[c] = pd.to_numeric(normalized[c].replace('', np.nan), errors='raise')
+    return scientific_digest(normalized.replace({np.inf:'inf', -np.inf:'-inf'}))
 
 
 def encoding_matrix(parts, n):
@@ -3655,6 +3672,91 @@ def encoding_prerequisites(recover=True):
     return {name: sha256_file(config.RESULTS_DIR / name) for name in config.PHASE4_SCIENTIFIC_RESULTS}
 
 
+
+def actual_numerical_profile():
+    profile = blas_runtime()
+    require(all(v['core']=='Cooperlake' and v['threads']==1 for v in profile['libraries']),
+            'Canonical active single-thread Cooperlake libraries required')
+    return {'libraries':profile['libraries']}
+
+
+def section_implementation(section, source_override=None):
+    """AST closure of section execution/validation, shared helpers and config.
+
+    Follow global function/class/constant references transitively across our
+    modules. Unreferenced downstream definitions are excluded. External estimator
+    behavior is bound by pinned versions plus explicit effective parameters.
+    """
+    import ast
+    modules = {}
+    support_configuration = {}
+    for name in ('tabular','data','stats_utils'):
+        path = config.ROOT/'src'/(name+'.py')
+        tree = ast.parse(source_override if name=='tabular' and source_override is not None else path.read_text(encoding='utf-8'))
+        if name != 'tabular':
+            for child in ast.walk(tree):
+                if isinstance(child,ast.Attribute) and isinstance(child.value,ast.Name) and child.value.id=='config':
+                    value=getattr(config,child.attr)
+                    support_configuration[child.attr] = child.attr if isinstance(value,Path) else parameter_metadata(value)
+        for node in tree.body:
+            names = ([node.name] if isinstance(node,(ast.FunctionDef,ast.ClassDef)) else
+                     [t.id for t in node.targets if isinstance(t,ast.Name)] if isinstance(node,ast.Assign) else [])
+            for n in names: modules.setdefault(n,(name,node))
+    roots = ['run_encoding_review','verify_encoding_results','encoding_status']
+    if section=='4.7': roots += ['run_selection','verify_selection','selection_status']
+    todo=list(roots); seen={}; configuration=dict(support_configuration)
+    while todo:
+        name=todo.pop()
+        if name in seen or name not in modules: continue
+        module,node=modules[name]; seen[name]={'module':module,'ast':ast.dump(node,include_attributes=False)}
+        for child in ast.walk(node):
+            if isinstance(child,ast.Name) and child.id in modules and child.id not in seen: todo.append(child.id)
+            if isinstance(child,ast.Attribute) and isinstance(child.value,ast.Name) and child.value.id=='config':
+                value=getattr(config,child.attr)
+                configuration[child.attr] = child.attr if isinstance(value,Path) else parameter_metadata(value)
+    return {'version':2,'definitions':fingerprint(seen),'configuration':fingerprint(configuration),
+            'supporting_modules':{name:fingerprint(ast.dump(ast.parse((config.ROOT/'src'/(name+'.py')).read_text(encoding='utf-8')),include_attributes=False)) for name in ('data','stats_utils')},
+            'definition_names':sorted(seen),'configuration_names':sorted(configuration)}
+
+
+def preserve_outdated_section(base, identity):
+    """Copy all old evidence before any regeneration; never delete old packets."""
+    path=base/'completion.json'
+    if path.exists():
+        old=json.loads(path.read_text())
+        if old.get('identity') != identity:
+            import shutil
+            archive=config.PROCESSED_DIR/'evidence_archive'/(base.name+'_'+str(time.time_ns()))
+            shutil.copytree(base,archive,ignore=shutil.ignore_patterns("writer.lock"))
+            print('Preserved previous section evidence:',archive,flush=True)
+
+
+def ensure_encoding(fast=False):
+    try:
+        return verify_encoding_results(fast)
+    except (OSError, KeyError, ValueError):
+        # The runner checks immutable official science before publishing. Source
+        # and upstream corruption are rechecked by encoding_prerequisites.
+        run_encoding_review(fast)
+        return verify_encoding_results(fast)
+
+
+def ensure_selection(fast=False):
+    ensure_encoding(fast)
+    frame, folds = load_development()
+    if fast:
+        ids=make_sample_ids(frame,folds); frame=frame.loc[ids]
+    try:
+        persisted_visual_ids(fast,frame)
+    except (OSError, ValueError):
+        run_scaling_review(fast=fast)  # approved missing prerequisite recovery
+    try:
+        return verify_selection(fast)
+    except (OSError, KeyError, ValueError):
+        run_selection(fast)
+        return verify_selection(fast)
+
+
 def encoding_context(fast, recover=True):
     require(type(fast) is bool, "Encoding mode must be bool")
     upstream = encoding_prerequisites(recover)
@@ -3668,9 +3770,9 @@ def encoding_context(fast, recover=True):
         "population": fingerprint({"ids": frame.index.tolist(), "folds": folds.tolist()}), "upstream": upstream,
         "dependencies": {p: canonical_text_sha256(config.PROCESSED_DIR / p) for p in
                          ("full/credit_development.csv", "credit_cv_folds.csv", "credit_split.csv")},
-        "code": {p: sha256_file(config.ROOT / p) for p in ("src/tabular.py", "src/config.py")},
+        "implementation": section_implementation("4.6"),
         "environment": {p: importlib.metadata.version(p) for p in ("numpy", "pandas", "scikit-learn", "scipy", "statsmodels", "imbalanced-learn")},
-        "python": platform.python_version(), "blas": blas_runtime(), "threads": {p: os.environ[p] for p in THREAD_ENV},
+        "python": platform.python_version(), "blas": actual_numerical_profile(), "threads": {p: os.environ[p] for p in THREAD_ENV},
         "candidates": list(config.PHASE4_ENCODING_CANDIDATES), "threshold": .005,
         "encoder_parameters": {
             "one_hot_original": parameter_metadata({**OneHotEncoder(handle_unknown="ignore").get_params(), "dtype": "numpy.float64"}),
@@ -3723,7 +3825,7 @@ def encoding_unit_write(base, identity, tables):
         path = directory / (name + ".csv")
         write_csv(path, table)
         files[name] = {"sha256": sha256_file(path), "columns": table.columns.tolist(), "rows": len(table)}
-    write_json(directory / "meta.json", {"identity": identity, "status": "complete", "files": files})
+    write_json(directory / "meta.json", {"identity": identity, "status": "complete", "requested_blas_core": os.environ.get("OPENBLAS_CORETYPE", "automatic"), "files": files})
 
 
 def encoding_diagnostics(pipeline, train, y, validation, candidate, fold):
@@ -3973,8 +4075,17 @@ def encoding_progress(base, value):
 def run_encoding_review(fast=None, use_cache=True):
     started = time.perf_counter()
     fast = config.PHASE4_FAST if fast is None else fast
+    _, _, base, _ = encoding_context(fast)
+    with selection_writer(base):
+        return _run_encoding_review(fast, use_cache, started)
+
+
+def _run_encoding_review(fast=None, use_cache=True, started=None):
+    started = time.perf_counter() if started is None else started
+    fast = config.PHASE4_FAST if fast is None else fast
     frame, folds, base, identity = encoding_context(fast)
     print("Active OpenBLAS:", json.dumps(identity["blas"], sort_keys=True), flush=True)
+    preserve_outdated_section(base, identity)
     plan = encoding_unit_plan(frame, folds, identity)
     variants = ("numeric_reference", *config.PHASE4_ENCODING_CANDIDATES)
     expected = len(plan) + len(variants)
@@ -4035,7 +4146,7 @@ def run_encoding_review(fast=None, use_cache=True):
                 write_csv(path, table)
             payloads[name]["official_sha256"] = sha256_file(path)
     completion = {"status": "complete", "identity": identity, "FAST": fast, "population_rows": len(frame),
-                  "seconds": time.perf_counter() - started,
+                  "seconds": time.perf_counter() - started, "requested_blas_core": os.environ.get("OPENBLAS_CORETYPE", "automatic"),
                   "expected_cv_units": len(plan), "expected_vif_units": len(variants), "expected_units": expected,
                   "attempts": attempts, "results": payloads,
                   "selected_encoder": result["selection"].loc[result["selection"].selected, "candidate"].tolist()}
@@ -4241,6 +4352,615 @@ def run_encoding_verification():
     return evidence
 
 
+# Section 4.7: frozen V3.6.
+from contextlib import contextmanager
+from sklearn.base import clone
+from sklearn.feature_selection import f_classif, mutual_info_classif, RFE
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from sklearn.decomposition import PCA
+from sklearn.manifold import TSNE
+from scipy.stats import chi2_contingency
+
+SELECTION_METHODS = ('none', 'anova_chi2', 'mi', 'rf', 'gb', 'rfe')
+SELECTION_GRID = [('No Selection', 'none', 1.)] + [
+    (f'{method}-{int(k*100)}', method, k)
+    for method in SELECTION_METHODS[1:] for k in (.25, .5, .75)]
+PCA_GRID = [(f'pca-{int(k*100)}', 'pca', k) for k in (.25, .5, .75, 1.)]
+SELECTION_SCHEMAS = {
+    'scores': ['fold', 'method', 'attribute', 'score', 'rank'],
+    'cv': ['candidate', 'method', 'k', 'fold', 'f1_macro', 'p_prime', 'd', 'm',
+           'n_attributes_selected', 'n_cols_classifier', 'role', 'convergence_warnings',
+           'compute_seconds', 'status', 'reason'],
+    'stability': ['method', 'k', 'attribute', 'n_folds_selected'],
+    'selection': ['candidate', 'mean_n_cols', 'simplicity_rank', 'mean_f1', 'std_f1',
+                  'accepted', 'selected', 'reason'],
+    'variance': ['component', 'explained_variance_ratio', 'cumulative_ratio']}
+
+
+def selection_filename(name):
+    return 'tabular_pca_variance.csv' if name == 'variance' else f'tabular_selection_{name}.csv'
+
+
+def scoring_preprocessing():
+    return Pipeline([('imputer', NumericImputer('mice')),
+        ('preprocess', ColumnTransformer([
+            ('numeric', StandardScaler(), numeric_columns),
+            ('categorical', CategoricalEncoding('E1'), encoding_categorical_columns)]))])
+
+
+def encoded_identity(preprocess, X):
+    names, parents = [], []
+    nums = numeric_columns(X)
+    names.extend('numeric__' + c for c in nums); parents.extend(nums)
+    if encoding_categorical_columns(X):
+        encoder = preprocess.named_transformers_['categorical']
+        for columns, kind, model, _ in encoder.parts_:
+            require(kind == 'E1', 'Frozen Section 4.7 encoder must be E1')
+            part_names = model.get_feature_names_out(columns).tolist()
+            position = 0
+            for i, c in enumerate(columns):
+                count = len(model._compute_transformed_categories(i))
+                names.extend('categorical__' + n for n in part_names[position:position+count])
+                parents.extend([c] * count); position += count
+            require(position == len(part_names), 'Encoder mapping width')
+    require(len(names) == len(parents) and len(names) == len(set(names)), 'Encoded feature identities')
+    return names, parents
+
+
+class AttributeSelector(TransformerMixin, BaseEstimator):
+    """Original attributes; cached scores are bound to exact training IDs."""
+    def __init__(self, method='anova_chi2', k=.5, cached_scores=None, score_ids=None):
+        self.method, self.k = method, k
+        self.cached_scores, self.score_ids = cached_scores, score_ids
+
+    def fit(self, X, y):
+        check_named(X, y)
+        require(self.method in SELECTION_METHODS[1:5] and 0 < self.k <= 1, 'Selector parameters')
+        self.fit_ids_ = X.index.tolist()
+        self.feature_names_in_ = [c for c in (*config.CREDIT_NUMERIC, *config.CREDIT_CATEGORICAL, 'intent_grade') if c in X]
+        self.expected_below_five_ = {}
+        if self.cached_scores is not None:
+            require(tuple(self.fit_ids_) == self.score_ids, 'Cached score training IDs')
+            self.scores_ = dict(self.cached_scores)
+            require(list(self.scores_) == self.feature_names_in_, 'Cached score identities')
+        else:
+            self.scoring_preprocessing_ = clone(scoring_preprocessing())
+            matrix = self.scoring_preprocessing_.fit_transform(X, y)
+            imputed = self.scoring_preprocessing_.named_steps['imputer'].transform(X)
+            if self.method in ('rf', 'gb'):
+                model = (RandomForestClassifier(n_estimators=200, random_state=42)
+                         if self.method == 'rf' else GradientBoostingClassifier(random_state=42))
+                try:
+                    model.fit(matrix, y)
+                except SafetyContractViolation:
+                    raise
+                except (ValueError, FloatingPointError) as error:
+                    raise CandidateFailure(str(error)) from error
+                _, parents = encoded_identity(self.scoring_preprocessing_.named_steps['preprocess'], X)
+                require(len(parents) == matrix.shape[1], 'MDI mapping')
+                self.scores_ = {c: float(sum(v for v, parent in zip(model.feature_importances_, parents) if parent == c))
+                                for c in self.feature_names_in_}
+            else:
+                self.scores_ = {}
+                for c in self.feature_names_in_:
+                    numeric = c in config.CREDIT_NUMERIC
+                    values = imputed[c].to_numpy() if numeric else pd.factorize(X[c], sort=True)[0]
+                    if self.method == 'mi':
+                        score = mutual_info_classif(values[:, None], y, discrete_features=not numeric, random_state=42)[0]
+                    elif numeric:
+                        f = f_classif(values[:, None], y)[0][0]
+                        score = 1. if np.isposinf(f) else f / (f + len(X) - 2)
+                    else:
+                        chi, _, _, expected = chi2_contingency(pd.crosstab(X[c], y), correction=False)
+                        self.expected_below_five_[c] = int((expected < 5).sum())
+                        score = chi / len(X)
+                    self.scores_[c] = float(score)
+        if not np.isfinite(list(self.scores_.values())).all():
+            if self.cached_scores is not None: raise SafetyContractViolation('Nonfinite cached attribute scores')
+            raise CandidateFailure('Nonfinite attribute scores')
+        ranked = sorted(self.feature_names_in_, key=lambda c: -self.scores_[c])
+        self.ranks_ = {c: i+1 for i, c in enumerate(ranked)}
+        count = max(1, int(np.ceil(self.k * len(ranked))))
+        self.selected_ = [c for c in self.feature_names_in_ if c in ranked[:count]]
+        return self
+
+    def transform(self, X):
+        check_named(X)
+        require(set(X) == set(self.feature_names_in_), 'Attribute input schema')
+        return X[self.selected_].copy()
+
+
+class CeilRFE(TransformerMixin, BaseEstimator):
+    def __init__(self, k=.5):
+        self.k = k
+
+    def fit(self, X, y):
+        require(0 < self.k <= 1 and X.shape[1] >= 1, 'RFE dimensions')
+        self.n_features_in_ = X.shape[1]
+        self.n_features_to_select_ = max(1, int(np.ceil(self.k * X.shape[1])))
+        self.rfe_ = RFE(LogisticRegression(max_iter=2000, random_state=42),
+                        n_features_to_select=self.n_features_to_select_, step=.1).fit(X, y)
+        self.support_, self.ranking_ = self.rfe_.support_, self.rfe_.ranking_
+        require(int(self.support_.sum()) == self.n_features_to_select_, 'RFE support count')
+        return self
+
+    def transform(self, X):
+        require(X.shape[1] == self.n_features_in_, 'RFE input dimensions')
+        return X[:, self.support_]
+
+    def get_support(self):
+        return self.support_.copy()
+
+    def get_feature_names_out(self, input_features=None):
+        require(input_features is not None and len(input_features) == self.n_features_in_, 'RFE feature names')
+        return np.asarray(input_features)[self.support_]
+
+
+class CeilPCA(TransformerMixin, BaseEstimator):
+    def __init__(self, k=1.):
+        self.k = k
+
+    def fit(self, X, y=None):
+        self.n_features_in_ = X.shape[1]
+        self.model_ = PCA(n_components=max(1, int(np.ceil(self.k * X.shape[1]))), random_state=42)
+        self.model_.fit(X.toarray() if sparse.issparse(X) else X)
+        return self
+
+    def transform(self, X):
+        return self.model_.transform(X.toarray() if sparse.issparse(X) else X)
+
+
+def selection_pipeline(method, k, score_packet=None, train_ids=None):
+    steps = [('features', EncodingFeatures('F1')), ('correlation', CorrelationFilter())]
+    if method in SELECTION_METHODS[1:5]:
+        steps.append(('selector', AttributeSelector(method, k, score_packet, train_ids)))
+    steps.extend(scoring_preprocessing().steps)
+    if method == 'rfe': steps.append(('reduction', CeilRFE(k)))
+    if method == 'pca': steps.append(('reduction', CeilPCA(k)))
+    steps.append(('classifier', LogisticRegression(max_iter=2000, random_state=42)))
+    return Pipeline(steps)
+
+
+def accepted_encoding_evidence(fast=False):
+    """Current section provenance, never a historical-commit bypass."""
+    return verify_encoding_results(fast)['completion']
+
+
+def persisted_visual_ids(fast, frame):
+    folder = config.PROCESSED_DIR/('fast' if fast else 'full')/'phase4/scaling/population'
+    matches = []
+    for path in folder.glob('*.meta.json'):
+        meta = json.loads(path.read_text())
+        if meta.get('identity', {}).get('branch') == 'violin_ids' and meta['identity']['FAST'] is fast:
+            csv = path.with_name(path.name.replace('.meta.json', '.csv'))
+            require(sha256_file(csv) == meta['sha256'] and meta['status'] == 'complete', 'Persisted visualization IDs integrity')
+            ids = pd.read_csv(csv).row_id.tolist()
+            if len(ids) == min(5000, len(frame)) and set(ids).issubset(frame.index):
+                matches.append((ids, sha256_file(csv)))
+    require(bool(matches) and all(x == matches[0] for x in matches), 'Missing/ambiguous Section 4.5 visualization IDs')
+    return matches[0]
+
+
+def selection_context(fast):
+    accepted = accepted_encoding_evidence(fast)
+    frame, folds, _, upstream = encoding_context(fast, recover=False)
+    ids, ids_hash = persisted_visual_ids(fast, frame)
+    base = config.PROCESSED_DIR/('fast' if fast else 'full')/'phase4/selection'
+    identity = dict(upstream, section='4.7', candidates=SELECTION_GRID, pca=PCA_GRID,
+        implementation=section_implementation('4.7'),
+        encoding_completion=fingerprint(accepted['identity']),
+        encoding_results={n:v['science'] for n,v in accepted['results'].items()}, visualization_ids=ids_hash,
+        parameters={'rf':RandomForestClassifier(n_estimators=200, random_state=42).get_params(),
+            'gb':GradientBoostingClassifier(random_state=42).get_params(), 'rfe_step':.1,
+            'tsne':TSNE(perplexity=30, random_state=42).get_params()})
+    identity = json.loads(json.dumps(identity))
+    return frame, folds, base, identity, ids
+
+
+@contextmanager
+def selection_writer(base):
+    """OS lock released on process death; never delete a stale lock by guessing."""
+    base.mkdir(parents=True, exist_ok=True)
+    handle = (base/'writer.lock').open('a+b')
+    handle.seek(0); handle.write(b'0'); handle.flush(); handle.seek(0)
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        raise SafetyContractViolation('Section 4.7 writer already active; wait for exit')
+    try:
+        yield
+    finally:
+        handle.close()
+
+
+def selection_read_csv(path):
+    return pd.read_csv(path, float_precision='round_trip', keep_default_na=False, na_values=[''])
+
+
+def selection_unit_read(base, item):
+    directory = base/'units'/fingerprint(item)
+    try:
+        meta = json.loads((directory/'meta.json').read_text())
+        require(meta['identity'] == item and meta['status'] == 'complete', 'Selection unit identity')
+        result = {}
+        for name, info in meta['files'].items():
+            path = directory/(name+'.csv')
+            require(sha256_file(path) == info['sha256'], 'Selection payload checksum')
+            table = selection_read_csv(path)
+            require(table.columns.tolist() == info['columns'] and len(table) == info['rows'], 'Selection payload schema/count')
+            result[name] = table
+        expected = ({'scores', 'diagnostics'} if item['unit'].startswith('scores/') else
+                    {'cv', 'predictions', 'features', 'warnings'} if item['unit'].startswith('cv/') else
+                    {'variance', 'coordinates', 'warnings'} if item['unit'] == 'descriptive/pca' else {'coordinates', 'warnings'})
+        require(set(result) == expected, 'Selection unit inventory')
+        return result
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def select_features(cv, fast=False):
+    candidates = [x[0] for x in SELECTION_GRID]
+    require(len(cv) == 100 and set(cv.candidate) == set(candidates+[x[0] for x in PCA_GRID]), 'Complete 100 CV outcomes required')
+    for name, method, k in SELECTION_GRID + PCA_GRID:
+        part = cv.loc[cv.candidate.eq(name)]
+        require(len(part) == 5 and set(part.fold) == set(range(1,6)) and part.method.eq(method).all() and
+                part.k.eq(k).all() and part.role.eq('comparison' if method == 'pca' else 'candidate').all(), 'CV identity/role accounting')
+    summary = candidate_fold_summary(cv.loc[cv.role.eq('candidate')], 'candidate', candidates, 'No Selection')
+    # Comparison failures remain diagnostics; they cannot exclude or select a selector.
+    for name,_,_ in PCA_GRID:
+        rows = cv.loc[cv.candidate.eq(name)]
+        require(rows.status.isin(['valid','invalid']).all() and
+                np.isfinite(rows.loc[rows.status.eq('valid'),'f1_macro']).all() and
+                rows.loc[rows.status.eq('invalid'),'f1_macro'].isna().all(), 'PCA terminal outcomes')
+    summary['mean_n_cols'] = [float(np.mean(cv.loc[cv.candidate.eq(n), 'n_cols_classifier'].to_numpy(dtype=np.float64)))
+                              if ok else np.nan for n, ok in zip(summary.candidate, summary.eligible)]
+    params = {n:(SELECTION_METHODS.index(method),k) for n,method,k in SELECTION_GRID}
+    by_name = summary.set_index('candidate')
+    ordered = sorted(summary.loc[summary.eligible, 'candidate'], key=lambda n:(by_name.at[n,'mean_n_cols'], *params[n]))
+    maximum = float(summary['mean'].max())
+    qualifying = set(summary.loc[summary.eligible & ((maximum-summary['mean']) <= .005), 'candidate'])
+    chosen = next(n for n in ordered if n in qualifying)
+    return pd.DataFrame([{'candidate':r.candidate, 'mean_n_cols':r.mean_n_cols,
+        'simplicity_rank':ordered.index(r.candidate)+1 if r.eligible else np.nan,
+        'mean_f1':r.mean, 'std_f1':r.std, 'accepted':r.candidate in qualifying and not fast,
+        'selected':r.candidate == chosen and not fast,
+        'reason':r.reason if not r.eligible else ('smoke_provisional_only' if fast else '')}
+        for r in summary.itertuples(index=False)], columns=SELECTION_SCHEMAS['selection'])
+
+
+def selection_score_unit(train, y, method, fold):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        X = CorrelationFilter().fit_transform(EncodingFeatures('F1').fit_transform(train), y)
+        try:
+            selector = AttributeSelector(method, 1.).fit(X, y)
+        except SafetyContractViolation:
+            raise
+        except (ValueError, FloatingPointError) as error:
+            return {'scores':pd.DataFrame(columns=SELECTION_SCHEMAS['scores']),
+                    'diagnostics':pd.DataFrame([{'item':method,'value':str(error),'kind':'candidate_failure'}] +
+                        [{'item':w.category.__name__,'value':str(w.message),'kind':'warning'} for w in caught],columns=['item','value','kind'])}
+    scores = pd.DataFrame([{'fold':fold,'method':method,'attribute':c,'score':s,'rank':selector.ranks_[c]}
+                          for c,s in selector.scores_.items()], columns=SELECTION_SCHEMAS['scores'])
+    diagnostics = [{'item':c,'value':str(n),'kind':'expected_cells_below_five'} for c,n in selector.expected_below_five_.items()]
+    if method == 'anova_chi2':
+        imputed = selector.scoring_preprocessing_.named_steps['imputer'].transform(X)
+        for c in selector.feature_names_in_:
+            if c in config.CREDIT_NUMERIC:
+                statistic, pvalue = (float(v[0]) for v in f_classif(imputed[[c]], y))
+                kind = 'anova_F_pvalue'
+            else:
+                statistic, pvalue, _, _ = chi2_contingency(pd.crosstab(X[c], y), correction=False)
+                kind = 'chi2_pvalue'
+            diagnostics.append({'item':c,'value':json.dumps({'statistic':statistic,'p_value':pvalue}),'kind':kind})
+    diagnostics += [{'item':w.category.__name__,'value':str(w.message),'kind':'warning'} for w in caught]
+    return {'scores':scores,'diagnostics':pd.DataFrame(diagnostics,columns=['item','value','kind'])}
+
+
+def selection_cv_unit(frame, train, validation, method, k, name, fold, scores=None, failed_reason=None):
+    packet = tuple(zip(scores.attribute,scores.score)) if scores is not None else None
+    pipeline = selection_pipeline(method,k,packet,tuple(train.index) if packet else None)
+    start = time.perf_counter()
+    trace = pd.DataFrame(columns=['row_id','truth','prediction','probability'])
+    features = pd.DataFrame(columns=['feature','attribute','selected'])
+    p = d = m = a = 0
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        try:
+            if failed_reason is not None: raise CandidateFailure(failed_reason)
+            prediction, probability = candidate_predictions(pipeline,train,frame.loc[train.index,config.CREDIT_TARGET],validation)
+            score = float(f1_score(frame.loc[validation.index,config.CREDIT_TARGET],prediction,average='macro',zero_division=0))
+            corr = pipeline.named_steps['correlation'].transform(pipeline.named_steps['features'].transform(train))
+            p = len(corr.columns)
+            selected = pipeline.named_steps['selector'].transform(corr) if 'selector' in pipeline.named_steps else corr
+            names, parents = encoded_identity(pipeline.named_steps['preprocess'], selected)
+            d, a = len(names), len(selected.columns)
+            m = int(pipeline.named_steps['classifier'].n_features_in_)
+            mask = pipeline.named_steps['reduction'].support_ if method == 'rfe' else np.ones(d,dtype=bool)
+            if method == 'rfe': a = len(set(np.asarray(parents)[mask]))
+            features = pd.DataFrame({'feature':names,'attribute':parents,'selected':mask})
+            trace = pd.DataFrame({'row_id':validation.index,'truth':frame.loc[validation.index,config.CREDIT_TARGET].to_numpy(),
+                                  'prediction':prediction,'probability':probability})
+            status, reason = 'valid',''
+        except CandidateFailure as error:
+            score, status, reason = np.nan,'invalid',str(error)
+    cv = pd.DataFrame([[name,method,k,fold,score,p,d,m,a,m,'comparison' if method=='pca' else 'candidate',
+        sum(issubclass(w.category,ConvergenceWarning) for w in caught),time.perf_counter()-start,status,reason]],columns=SELECTION_SCHEMAS['cv'])
+    return {'cv':cv,'predictions':trace,'features':features,
+            'warnings':pd.DataFrame([{'category':w.category.__name__,'message':str(w.message)} for w in caught],columns=['category','message'])}
+
+
+def validate_selection_cv(tables, frame, validation, name, method, k, fold):
+    row = tables['cv'].iloc[0]
+    require(tables['cv'].columns.tolist() == SELECTION_SCHEMAS['cv'] and len(tables['cv']) == 1 and
+            (row.candidate,row.method,row.k,row.fold) == (name,method,k,fold), 'CV unit identity')
+    require(row.status in ('valid','invalid') and np.isfinite(row.compute_seconds) and row.compute_seconds>=0, 'CV terminal outcome')
+    if row.status == 'invalid':
+        require(pd.isna(row.f1_macro) and isinstance(row.reason,str) and bool(row.reason), 'Failed CV reason')
+        require(name != 'No Selection','Default candidate failure')
+        return
+    require((method == 'pca' and k == 1.) or pd.isna(row.reason) or row.reason == '', 'Valid CV reason')
+    trace = tables['predictions']
+    require(trace.row_id.tolist() == validation.index.tolist() and
+            np.array_equal(trace.truth,frame.loc[validation.index,config.CREDIT_TARGET]) and
+            trace.prediction.isin([0,1]).all() and trace.probability.between(0,1).all(), 'Prediction alignment/domain')
+    require(float(f1_score(trace.truth,trace.prediction,average='macro',zero_division=0)) == row.f1_macro, 'Saved F1 arithmetic')
+    f = tables['features']
+    require(len(f) == row.d and f.feature.is_unique and row.m == row.n_cols_classifier and row.m >= 1, 'Feature dimensions')
+    if method == 'rfe': require(int(f.selected.sum()) == row.m == max(1,int(np.ceil(k*row.d))), 'RFE support/ceil')
+    elif method == 'pca': require(row.m == max(1,int(np.ceil(k*row.d))), 'PCA ceil')
+    else: require(row.m == row.d and row.n_attributes_selected == (row.p_prime if method=='none' else max(1,int(np.ceil(k*row.p_prime)))), 'Attribute ceil')
+
+
+def validate_selection_scores(tables, train, method, fold):
+    table = tables['scores']
+    require(table.columns.tolist() == SELECTION_SCHEMAS['scores'], 'Score schema')
+    failure = tables['diagnostics'].kind.eq('candidate_failure')
+    if failure.any():
+        require(len(table)==0 and failure.sum()==1 and bool(str(tables['diagnostics'].loc[failure,'value'].iloc[0])), 'Score failure evidence')
+        return
+    X = train.copy()
+    X['intent_grade'] = X.loan_intent.astype(str)+'_'+X.loan_grade.astype(str)
+    X.attrs['encoding_section'] = '4.6'
+    # Correlation computation is deterministic train-only metadata, no learned refit
+    # in the verifier: derive the same pairwise rule directly.
+    cols = numeric_columns(X); pearson=X[cols].corr(); spearman=X[cols].corr(method='spearman')
+    mean=spearman.abs().where(~np.eye(len(cols),dtype=bool)).mean()
+    dropped=set()
+    for i,a in enumerate(cols):
+        for b in cols[i+1:]:
+            if abs(pearson.at[a,b])>.9 or abs(spearman.at[a,b])>.9: dropped.add(a if mean[a]>mean[b] else b)
+    attributes=[c for c in (*config.CREDIT_NUMERIC,*config.CREDIT_CATEGORICAL,'intent_grade') if c in X and c not in dropped]
+    require(table.attribute.tolist()==attributes and table.method.eq(method).all() and table.fold.eq(fold).all() and
+            np.isfinite(table.score).all(), 'Score fold/attribute identities')
+    ranked=sorted(attributes,key=lambda c:-table.set_index('attribute').at[c,'score'])
+    require(table['rank'].tolist()==[ranked.index(c)+1 for c in attributes], 'Deterministic score ranks')
+
+
+def selection_descriptive(frame, ids, tsne=False, pca_coordinates=None):
+    X = frame.drop(columns=config.CREDIT_TARGET)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        if tsne:
+            columns = [c for c in pca_coordinates if c.startswith('pc')]
+            values = TSNE(perplexity=30, random_state=42).fit_transform(pca_coordinates[columns].to_numpy())
+            tables = {'coordinates':pd.DataFrame({'row_id':ids,'x':values[:,0],'y':values[:,1]})}
+        else:
+            prep = selection_pipeline('none',1.)[:-1]
+            values = prep.fit_transform(X,frame[config.CREDIT_TARGET])
+            values = values.toarray() if sparse.issparse(values) else values
+            model = PCA(random_state=42).fit(values)
+            ratio = model.explained_variance_ratio_
+            variance = pd.DataFrame({'component':np.arange(1,len(ratio)+1),'explained_variance_ratio':ratio,'cumulative_ratio':np.cumsum(ratio)})
+            points = model.transform(values[frame.index.get_indexer(ids)])
+            coords = pd.DataFrame(points[:,:min(50,values.shape[1])],columns=[f'pc{i+1}' for i in range(min(50,values.shape[1]))])
+            coords.insert(0,'row_id',ids)
+            tables = {'variance':variance,'coordinates':coords}
+    tables['warnings'] = pd.DataFrame([{'category':w.category.__name__,'message':str(w.message)} for w in caught],columns=['category','message'])
+    return tables
+
+
+def selection_plan(identity):
+    return [dict(identity,unit=f'scores/{method}/{fold}') for method in SELECTION_METHODS[1:5] for fold in range(1,6)] + [
+        dict(identity,unit=f'cv/{name}/{fold}') for name,_,_ in SELECTION_GRID+PCA_GRID for fold in range(1,6)] + [
+        dict(identity,unit='descriptive/pca'),dict(identity,unit='descriptive/tsne')]
+
+
+def assemble_selection(all_tables, fast):
+    scores = pd.concat([x['scores'] for x in all_tables if 'scores' in x],ignore_index=True)
+    cv = pd.concat([x['cv'] for x in all_tables if 'cv' in x],ignore_index=True)
+    selection = select_features(cv,fast)
+    stability = []
+    packets = [x for x in all_tables if 'cv' in x]
+    for name,method,k in SELECTION_GRID:
+        units = [x for x in packets if x['cv'].candidate.iloc[0] == name]
+        # Failed candidates have no five-fold stability estimate.
+        if not all(x['cv'].status.iloc[0]=='valid' for x in units): continue
+        field = 'feature' if method == 'rfe' else 'attribute'
+        universe = (sorted(set(scores.attribute)) if method in SELECTION_METHODS[1:5] else
+                    sorted(set().union(*(set(x['features'][field]) for x in units))))
+        for c in universe:
+            count = sum(c in set(x['features'].loc[x['features'].selected,field]) for x in units)
+            stability.append([method,k,c,count])
+    variance = next(x['variance'] for x in all_tables if 'variance' in x)
+    return {'scores':scores,'cv':cv,'stability':pd.DataFrame(stability,columns=SELECTION_SCHEMAS['stability']),
+            'selection':selection,'variance':variance}
+
+
+def selection_consistency(all_tables, fast):
+    units = {x['cv'].candidate.iloc[0]+'/'+str(int(x['cv'].fold.iloc[0])):x for x in all_tables if 'cv' in x}
+    reports = []
+    for fold in range(1,6):
+        no = units[f'No Selection/{fold}']; pca = units[f'pca-100/{fold}']
+        if True:
+            base = config.PROCESSED_DIR/('fast' if fast else 'full')/'phase4/encoding'
+            completion = json.loads((base/'completion.json').read_text())
+            attempt = next(a for a in completion['attempts'] if a['unit']==f'cv/F1-E1/{fold}')
+            old = selection_read_csv(base/'units'/attempt['key']/'predictions.csv')
+            cv = selection_read_csv(base/'units'/attempt['key']/'cv.csv')
+            require(no['cv'].f1_macro.iloc[0] == cv.f1_macro.iloc[0] and
+                    encoding_scientific_digest(no['predictions']) == encoding_scientific_digest(old), 'No Selection exact Section 4.6 correspondence')
+        if pca['cv'].status.iloc[0] == 'valid':
+            reports.append({'fold':fold,'f1_difference':float(pca['cv'].f1_macro.iloc[0]-no['cv'].f1_macro.iloc[0]),
+                'prediction_disagreements':int(np.count_nonzero(pca['predictions'].prediction.to_numpy()!=no['predictions'].prediction.to_numpy()))})
+            require(json.loads(pca['cv'].reason.iloc[0]) == reports[-1], 'PCA diagnostic CV evidence')
+        else:
+            reports.append({'fold':fold,'status':'invalid','reason':str(pca['cv'].reason.iloc[0])})
+    return reports
+
+
+def selection_figures(result, all_tables, frame, base):
+    import matplotlib.pyplot as plt
+    folder = base/'figures'; folder.mkdir(parents=True,exist_ok=True)
+    variance = result['variance']
+    fig,ax = plt.subplots()
+    ax.plot(variance.component,variance.explained_variance_ratio,label='Individual')
+    ax.plot(variance.component,variance.cumulative_ratio,label='Cumulative')
+    ax.legend(); ax.set(xlabel='PCA components',ylabel='Explained variance ratio')
+    fig.savefig(folder/'scree.png',bbox_inches='tight'); plt.close(fig)
+    for table,kind,cols in [(next(x['coordinates'] for x in all_tables if 'variance' in x),'pca',('pc1','pc2')),
+                            (all_tables[-1]['coordinates'],'tsne',('x','y'))]:
+        labels = frame.loc[table.row_id]
+        for color in (config.CREDIT_TARGET,'loan_grade'):
+            fig,ax = plt.subplots()
+            for value in sorted(labels[color].unique()):
+                mask = labels[color].eq(value).to_numpy()
+                ax.scatter(table.loc[mask,cols[0]],table.loc[mask,cols[1]],s=5,alpha=.5,label=str(value))
+            ax.legend(title=color); ax.set_title(kind.upper()+' descriptive'); ax.set(xlabel='PC1' if kind=='pca' else 't-SNE dimension 1', ylabel='PC2' if kind=='pca' else 't-SNE dimension 2')
+            fig.savefig(folder/f'{kind}_{color}.png',bbox_inches='tight'); plt.close(fig)
+    fig,ax = plt.subplots()
+    for method, rows in result['cv'].groupby('method',sort=False):
+        summary = rows.groupby('candidate').agg(x=('n_cols_classifier','mean'),y=('f1_macro','mean'),sd=('f1_macro','std'),valid=('status',lambda s:s.eq('valid').all()))
+        summary = summary.loc[summary.valid].sort_values('x')
+        ax.errorbar(summary.x,summary.y,yerr=summary.sd,marker='o',label=method)
+    ax.legend(); ax.set(xlabel='Mean actual classifier-input columns',ylabel='Macro F1 mean ± sample SD')
+    fig.savefig(folder/'f1_columns.png',bbox_inches='tight'); plt.close(fig)
+
+
+def run_selection(fast=False):
+    started = time.perf_counter()
+    ensure_encoding(fast)
+    frame,folds,base,identity,ids = selection_context(fast)
+    plan = selection_plan(identity)
+    X = frame.drop(columns=config.CREDIT_TARGET)
+    fold_data = {fold:(a,b) for fold,a,b in iter_manifest_folds(X,folds)}
+    with selection_writer(base):
+        preserve_outdated_section(base, identity)
+        attempts, tables = [], []
+        score_tables = {}
+        for index,item in enumerate(plan,1):
+            encoding_progress(base,f'4.7 START {index}/{len(plan)} {item["unit"]}')
+            cached = selection_unit_read(base,item)
+            hit = cached is not None
+            parts = item['unit'].split('/')
+            if parts[0] == 'scores':
+                method,fold = parts[1],int(parts[2]); train,_ = fold_data[fold]
+                if cached is None: cached = selection_score_unit(train,frame.loc[train.index,config.CREDIT_TARGET],method,fold)
+                validate_selection_scores(cached,train,method,fold)
+                score_tables[method,fold] = cached
+            elif parts[0] == 'cv':
+                name,fold = parts[1],int(parts[2]); train,validation = fold_data[fold]
+                _,method,k = next(g for g in SELECTION_GRID+PCA_GRID if g[0]==name)
+                if cached is None:
+                    scoring = score_tables.get((method,fold))
+                    failures = scoring['diagnostics'].loc[scoring['diagnostics'].kind.eq('candidate_failure'),'value'] if scoring is not None else []
+                    cached = selection_cv_unit(frame,train,validation,method,k,name,fold,
+                        scoring['scores'] if scoring is not None and len(scoring['scores']) else None,
+                        str(failures.iloc[0]) if len(failures) else None)
+                    if method == 'pca' and k == 1. and cached['cv'].status.iloc[0] == 'valid':
+                        no = next(t for t in tables if 'cv' in t and t['cv'].candidate.iloc[0]=='No Selection' and t['cv'].fold.iloc[0]==fold)
+                        diagnostic = {'fold':fold,'f1_difference':float(cached['cv'].f1_macro.iloc[0]-no['cv'].f1_macro.iloc[0]),
+                            'prediction_disagreements':int(np.count_nonzero(cached['predictions'].prediction.to_numpy()!=no['predictions'].prediction.to_numpy()))}
+                        cached['cv']['reason'] = json.dumps(diagnostic,sort_keys=True)
+                validate_selection_cv(cached,frame,validation,name,method,k,fold)
+            elif parts[1] == 'pca':
+                if cached is None: cached = selection_descriptive(frame,ids)
+            else:
+                if cached is None: cached = selection_descriptive(frame,ids,True,tables[-1]['coordinates'])
+            if not hit: encoding_unit_write(base,item,cached)
+            tables.append(cached)
+            attempts.append({'unit':item['unit'],'key':fingerprint(item),'cache_hit':hit})
+            write_json(base/'progress.json',{'status':'running','completed_units':index,'expected_units':len(plan),'attempts':attempts})
+            encoding_progress(base,f'4.7 DONE {index}/{len(plan)} {item["unit"]} cache_hit={hit}')
+        result = assemble_selection(tables,fast)
+        diagnostics = selection_consistency(tables,fast)
+        selection_figures(result,tables,frame,base)
+        payloads = {}
+        for name,table in result.items():
+            require(table.columns.tolist()==SELECTION_SCHEMAS[name],'Official schema')
+            path = base/'results'/selection_filename(name); write_csv(path,table)
+            payloads[name] = {'sha256':sha256_file(path),'science':encoding_scientific_digest(table)}
+        if not fast:
+            for name,table in result.items():
+                path = config.RESULTS_DIR/selection_filename(name)
+                if path.exists(): require(encoding_scientific_digest(selection_read_csv(path))==encoding_scientific_digest(table),'Existing selection science differs; preserve for review')
+            for name,table in result.items():
+                path = config.RESULTS_DIR/selection_filename(name)
+                if not path.exists(): write_csv(path,table)
+                payloads[name]['official_sha256'] = sha256_file(path)
+        completion = {'status':'complete','FAST':fast,'identity':identity,'population_rows':len(frame),
+            'seconds':time.perf_counter()-started,'requested_blas_core':os.environ.get('OPENBLAS_CORETYPE','automatic'),
+            'expected_units':122,'score_units':20,'selection_cv_units':80,'pca_comparison_units':15,'pca_consistency_units':5,
+            'descriptive_units':2,'attempts':attempts,'results':payloads,'pca_100_diagnostics':diagnostics,
+            'selected_selector':result['selection'].loc[result['selection'].selected,'candidate'].tolist(),
+            'variance_components':{str(target):int(np.searchsorted(result['variance'].cumulative_ratio,target)+1) for target in (.9,.95)},
+            'figures':{p.name:sha256_file(p) for p in sorted((base/'figures').glob('*.png'))}}
+        write_json(base/'completion.json',completion)
+        write_json(base/'progress.json',{'status':'complete','completed_units':len(plan),'expected_units':len(plan),'attempts':attempts})
+        encoding_progress(base,f'SELECTION_{"SMOKE" if fast else "FULL"}_COMPLETE units=122 cache_hits={sum(a["cache_hit"] for a in attempts)} selected={completion["selected_selector"]}')
+        print(json.dumps({'pca_100':diagnostics,'variance_components':completion['variance_components']}),flush=True)
+        return {**result,'completion':completion}
+
+
+def verify_selection(fast=False):
+    frame,folds,base,identity,ids = selection_context(fast)
+    completion = json.loads((base/'completion.json').read_text())
+    plan = selection_plan(identity)
+    require(completion['identity']==identity and completion['status']=='complete' and completion['FAST'] is fast and
+            completion['expected_units']==len(plan)==122 and completion['population_rows']==len(frame),'Selection completion identity/count')
+    require([(a['unit'],a['key']) for a in completion['attempts']]==[(a['unit'],fingerprint(a)) for a in plan],'Complete selection manifest')
+    tables = []
+    fold_data = {fold:(a,b) for fold,a,b in iter_manifest_folds(frame.drop(columns=config.CREDIT_TARGET),folds)}
+    for item in plan:
+        unit = selection_unit_read(base,item)
+        require(unit is not None,'Missing/corrupt selection unit; resume to recover '+item['unit'])
+        if item['unit'].startswith('cv/'):
+            _,name,fold = item['unit'].split('/'); fold=int(fold)
+            _,method,k = next(g for g in SELECTION_GRID+PCA_GRID if g[0]==name)
+            validate_selection_cv(unit,frame,fold_data[fold][1],name,method,k,fold)
+        if item['unit'].startswith('scores/'):
+            _,method,fold = item['unit'].split('/')
+            validate_selection_scores(unit,fold_data[int(fold)][0],method,int(fold))
+        if item['unit'].startswith('descriptive/'):
+            require(unit['coordinates'].row_id.tolist()==ids,'Descriptive row order')
+        tables.append(unit)
+    result = assemble_selection(tables,fast)
+    require(selection_consistency(tables,fast)==completion['pca_100_diagnostics'],'PCA 100 diagnostics')
+    for name,table in result.items():
+        path=base/'results'/selection_filename(name); info=completion['results'][name]
+        require(sha256_file(path)==info['sha256'] and encoding_scientific_digest(table)==info['science'] and
+                encoding_scientific_digest(selection_read_csv(path))==info['science'],'Selection export/unit equivalence')
+        if not fast: require(sha256_file(config.RESULTS_DIR/path.name)==info['official_sha256'],'Official selection artifact changed')
+    require(completion['selected_selector']==result['selection'].loc[result['selection'].selected,'candidate'].tolist(),'Selected selector correspondence')
+    require(set(completion['figures']) == {'scree.png','pca_loan_status.png','pca_loan_grade.png','tsne_loan_status.png','tsne_loan_grade.png','f1_columns.png'} and
+            all(sha256_file(base/'figures'/name)==digest for name,digest in completion['figures'].items()), 'Saved figures integrity')
+    print(f'SELECTION_VERIFY_PASS mode={"smoke" if fast else "full"} units=122 no_refits=True',flush=True)
+    return result
+
+
+def selection_status(fast=False):
+    _,_,base,identity,_ = selection_context(fast)
+    plan=selection_plan(identity)
+    valid=sum(selection_unit_read(base,item) is not None for item in plan)
+    print(json.dumps({'valid_units':valid,'missing_or_invalid':len(plan)-valid,'expected_units':122,'completion_exists':(base/'completion.json').exists()}),flush=True)
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
@@ -4249,11 +4969,19 @@ if __name__ == "__main__":
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--outlier", action="store_true", help="Section 4.4 only")
     parser.add_argument("--scaling", action="store_true", help="Section 4.5 only; explicit --smoke or --full")
+    parser.add_argument("--selection", action="store_true", help="Section 4.7 only; --smoke or --full")
     parser.add_argument("--encoding", action="store_true", help="Section 4.6 only; explicit --smoke or --full")
     parser.add_argument("--status", action="store_true", help="Section 4.6 cache status; no model fits")
     parser.add_argument("--test-encoding", action="store_true", help="Isolated Section 4.6 targeted/smoke verification")
     parser.add_argument("--smoke", action="store_true", help="Provisional 2,000-row Phase 4 experiment")
     arguments = parser.parse_args()
+    if arguments.selection:
+        if arguments.smoke == arguments.full or arguments.encoding or arguments.scaling or arguments.outlier:
+            parser.error('--selection requires exactly one of --smoke or --full and no other section')
+        if arguments.status: selection_status(arguments.smoke)
+        elif arguments.verify: verify_selection(arguments.smoke)
+        else: run_selection(arguments.smoke)
+        sys.exit(0)
     if arguments.test_encoding:
         run_encoding_verification()
         sys.exit(0)

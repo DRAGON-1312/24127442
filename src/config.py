@@ -472,3 +472,22 @@ PHASE4_ACCEPTED_SCIENCE = {'summary': {'columns': ['method',
             'knn10': 0.8443110689167674,
             'mice': 0.7183025288611946,
             'posterior_avg': 0.804909660664625}}
+
+# Required at the completed tabular publication stage (not Phase 2 preparation).
+PHASE4_SELECTION_RESULTS = ['results/tabular_selection_'+n+'.csv' for n in ('scores','cv','stability','selection')] + ['results/tabular_pca_variance.csv']
+REQUIRED_RESULTS += PHASE4_SELECTION_RESULTS
+def required_results_for_phase(phase):
+    return list(REQUIRED_RESULTS) if phase >= 4 else [p for p in REQUIRED_RESULTS if p not in PHASE4_SELECTION_RESULTS]
+
+# Presentation only: two fixed Phase 3 result files store a few labels in Vietnamese.
+# The stored bytes stay unchanged; notebooks print the English text.
+LITTLE_STORED = {'unreliable': 'không tin cậy; không kết luận MCAR',
+                 'rejected': 'không phù hợp với MCAR theo Little',
+                 'not_rejected': 'chưa đủ bằng chứng bác bỏ MCAR'}
+LITTLE_WARNING_MARKER = 'không tin cậy'
+EDA_DISPLAY_LABELS = {
+    LITTLE_STORED['unreliable']: 'unreliable; no MCAR conclusion',
+    LITTLE_STORED['rejected']: "inconsistent with MCAR (Little's test)",
+    LITTLE_STORED['not_rejected']: 'insufficient evidence to reject MCAR',
+    'inf (đa cộng tuyến hoàn hảo)': 'inf (perfect multicollinearity)',
+}

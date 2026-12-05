@@ -1,0 +1,229 @@
+{
+  "baseline": [
+    {
+      "f1_macro": 0.7926583362748558,
+      "fold": 1,
+      "predictions_exact": true,
+      "probabilities_exact": true,
+      "rows": 5187
+    },
+    {
+      "f1_macro": 0.8103321008753734,
+      "fold": 2,
+      "predictions_exact": true,
+      "probabilities_exact": true,
+      "rows": 5186
+    },
+    {
+      "f1_macro": 0.8018642986438766,
+      "fold": 3,
+      "predictions_exact": true,
+      "probabilities_exact": true,
+      "rows": 5186
+    },
+    {
+      "f1_macro": 0.8028245931783932,
+      "fold": 4,
+      "predictions_exact": true,
+      "probabilities_exact": true,
+      "rows": 5186
+    },
+    {
+      "f1_macro": 0.7990686550159536,
+      "fold": 5,
+      "predictions_exact": true,
+      "probabilities_exact": true,
+      "rows": 5186
+    }
+  ],
+  "candidate_count": 16,
+  "cutoff": 0.7963495967976905,
+  "cv_compute_seconds": 19.866022299887845,
+  "cv_compute_seconds_by_method": {
+    "anova_chi2": 2.2170290000503883,
+    "gb": 2.180639600032009,
+    "mi": 2.1174100999778602,
+    "none": 0.9447559999825899,
+    "pca": 3.8431871999055147,
+    "rf": 2.0231646999600343,
+    "rfe": 6.539835699979449
+  },
+  "maximum": 0.8013495967976905,
+  "official_sha256": {
+    "tabular_pca_variance.csv": "d622a5090d531af24e32aad3925a0dc2d1c07829833e94c5233df52d8a84e359",
+    "tabular_selection_cv.csv": "bf3b1e61f7334793e74fb786e1ac691420a1036bc39d158e8171ca060e18cdec",
+    "tabular_selection_scores.csv": "276900902eab055c55ec61009c58eb2a90f8ea7eb771eb2eb917c4088468e0c8",
+    "tabular_selection_selection.csv": "a631855e7ccf7bb8255e0f8a1f5e483308fd58430c0c01aced30d71e3aee54a9",
+    "tabular_selection_stability.csv": "93d7a62f76c46f201fda2dec58660ded9aaa2cf051761c74f323115370d0bfaf"
+  },
+  "pca_diagnostics": [
+    {
+      "changed_no_max": 0.030082904317291215,
+      "changed_no_min": 0.0038371476916501113,
+      "changed_pca_max": 0.02675558127876637,
+      "changed_pca_min": 0.0066561400326009545,
+      "corrected": 2,
+      "f1_difference": 6.69048448806997e-05,
+      "fold": 1,
+      "max_absolute_probability_difference": 0.03970918980968613,
+      "newly_incorrect": 1,
+      "no_convergence_warnings": 0,
+      "no_min_boundary_distance": 0.0003435341035334383,
+      "no_selection_f1": 0.7926583362748558,
+      "pca100_f1": 0.7927252411197365,
+      "pca_convergence_warnings": 0,
+      "pca_min_boundary_distance": 0.0001627669507274776,
+      "prediction_disagreements": 3
+    },
+    {
+      "changed_no_max": 0.0021460685809329694,
+      "changed_no_min": 0.00025089608628070525,
+      "changed_pca_max": 0.001696696599812253,
+      "changed_pca_min": 0.00020938391002367496,
+      "corrected": 0,
+      "f1_difference": -0.0006249354172145338,
+      "fold": 2,
+      "max_absolute_probability_difference": 0.04448351600610306,
+      "newly_incorrect": 2,
+      "no_convergence_warnings": 0,
+      "no_min_boundary_distance": 0.00013029857801322153,
+      "no_selection_f1": 0.8103321008753734,
+      "pca100_f1": 0.8097071654581589,
+      "pca_convergence_warnings": 0,
+      "pca_min_boundary_distance": 0.00020938391002367496,
+      "prediction_disagreements": 2
+    },
+    {
+      "changed_no_max": 0.003936737449882932,
+      "changed_no_min": 0.0012544655649617265,
+      "changed_pca_max": 0.0016148360188636968,
+      "changed_pca_min": 0.0015729312211244517,
+      "corrected": 1,
+      "f1_difference": 0.0001602356398531235,
+      "fold": 3,
+      "max_absolute_probability_difference": 0.006028906802927336,
+      "newly_incorrect": 1,
+      "no_convergence_warnings": 0,
+      "no_min_boundary_distance": 0.0003056526315262098,
+      "no_selection_f1": 0.8018642986438766,
+      "pca100_f1": 0.8020245342837298,
+      "pca_convergence_warnings": 0,
+      "pca_min_boundary_distance": 0.0004736946592793223,
+      "prediction_disagreements": 2
+    },
+    {
+      "changed_no_max": 0.0010026325344852927,
+      "changed_no_min": 0.0010026325344852927,
+      "changed_pca_max": 0.0008663721452836226,
+      "changed_pca_min": 0.0008663721452836226,
+      "corrected": 0,
+      "f1_difference": -0.0003998556565849576,
+      "fold": 4,
+      "max_absolute_probability_difference": 0.01286170161120398,
+      "newly_incorrect": 1,
+      "no_convergence_warnings": 0,
+      "no_min_boundary_distance": 0.0010026325344852927,
+      "no_selection_f1": 0.8028245931783932,
+      "pca100_f1": 0.8024247375218082,
+      "pca_convergence_warnings": 0,
+      "pca_min_boundary_distance": 0.0005710160226207184,
+      "prediction_disagreements": 1
+    },
+    {
+      "changed_no_max": 0.003698579618379494,
+      "changed_no_min": 0.0008772743692533336,
+      "changed_pca_max": 0.00397746250333969,
+      "changed_pca_min": 0.000715384854224066,
+      "corrected": 3,
+      "f1_difference": 0.00023870813280812975,
+      "fold": 5,
+      "max_absolute_probability_difference": 0.026166520210317734,
+      "newly_incorrect": 2,
+      "no_convergence_warnings": 0,
+      "no_min_boundary_distance": 8.377236644457886e-05,
+      "no_selection_f1": 0.7990686550159536,
+      "pca100_f1": 0.7993073631487617,
+      "pca_convergence_warnings": 0,
+      "pca_min_boundary_distance": 0.00020603356280296525,
+      "prediction_disagreements": 5
+    }
+  ],
+  "preserved": true,
+  "profile": {
+    "libraries": [
+      {
+        "configuration": "OpenBLAS 0.3.23.dev  USE64BITINT DYNAMIC_ARCH NO_AFFINITY Cooperlake MAX_THREADS=24",
+        "core": "Cooperlake",
+        "library_sha256": "57b87772bf676b5c2d718c79dddc9f039d79ec3319fee1398cc305adff7b69e5",
+        "package": "numpy",
+        "threads": 1
+      },
+      {
+        "configuration": "OpenBLAS 0.3.27 DYNAMIC_ARCH NO_AFFINITY Cooperlake MAX_THREADS=24",
+        "core": "Cooperlake",
+        "library_sha256": "2ee0262b429173f6fa3569d7b242e696736996210b2152c73fbce0b5d61dcfc1",
+        "package": "scipy",
+        "threads": 1
+      }
+    ],
+    "requested_core": "Cooperlake"
+  },
+  "protected_files": 3125,
+  "qualifying": [
+    "rfe-50",
+    "rfe-75",
+    "rf-75",
+    "mi-75",
+    "gb-75",
+    "anova_chi2-75",
+    "No Selection"
+  ],
+  "rfe50_intersection": 19,
+  "rfe50_never": 20,
+  "rfe50_union": 31,
+  "runtime_limitation": "No total wall-clock runtime was measured; CV sum excludes scoring, descriptive PCA/t-SNE, persistence, plots and other overhead.",
+  "saved_evidence_limits": [
+    "No serialized fitted estimators, scoring preprocessing matrices, LR coefficients, objective values or iteration counts: learned fit internals cannot be independently replayed without refitting.",
+    "Saved scores support rank/retention checks; ANOVA/MI/MDI score generation and fit locality additionally rely on frozen source and prior targeted tests."
+  ],
+  "scoring_warning_count": 0,
+  "selected": "rfe-50",
+  "simplicity_order": [
+    "rf-25",
+    "rfe-25",
+    "rfe-50",
+    "mi-25",
+    "gb-25",
+    "anova_chi2-25",
+    "rf-50",
+    "mi-50",
+    "gb-50",
+    "rfe-75",
+    "anova_chi2-50",
+    "rf-75",
+    "mi-75",
+    "gb-75",
+    "anova_chi2-75",
+    "No Selection"
+  ],
+  "status": "PASS",
+  "thread_controls": {
+    "BLIS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "NUMEXPR_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "VECLIB_MAXIMUM_THREADS": "1"
+  },
+  "total_wall_clock_seconds": null,
+  "unit_count": 122,
+  "variance_at_thresholds": {
+    "0.9": 0.9087299752417682,
+    "0.95": 0.952517659685083
+  },
+  "variance_components": {
+    "0.9": 15,
+    "0.95": 20
+  },
+  "warnings": 0
+}

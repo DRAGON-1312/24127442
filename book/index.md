@@ -1,35 +1,23 @@
-# Tiền xử lý dữ liệu
+# Data Preprocessing
 
-**Cao Hoàng Long — MSSV 24127442**
+**Cao Hoàng Long — Student ID 24127442**
 
-Đồ án Data Mining khảo sát thống kê, thiết kế pipeline tiền xử lý và đánh giá
-tác động định lượng cho dữ liệu bảng và văn bản theo thiết kế V3.
+This Data Mining project studies statistics, preprocessing pipelines and their measured effect on tabular and text data, following the frozen Design V3.6.
 
-```{note}
-Đây là trang khởi tạo của Phase 1 (Setup). Các thí nghiệm chưa được thực hiện;
-trang này chưa phải bản nộp bài hoàn chỉnh. Trạng thái triển khai công khai
-được xác nhận riêng sau khi GitHub Pages chạy thành công.
-```
+## Data
 
-## Dữ liệu dự kiến
+- **Credit Risk Dataset** (tabular): predict `loan_status`. Source: [Kaggle — laotse/credit-risk-dataset, version 1](https://www.kaggle.com/datasets/laotse/credit-risk-dataset/versions/1).
+- **IMDb** (text): movie reviews with two sentiment labels. The original train split is used for development and the test split as holdout. Source: [Hugging Face — stanfordnlp/imdb](https://huggingface.co/datasets/stanfordnlp/imdb), revision `e6281661ce1c48d982bc483cf8a173c1bbeb5d31`.
 
-- **Hotel Booking Demand**: dữ liệu đặt phòng khách sạn, dự đoán `is_canceled`.
-  Nguồn: [Kaggle — jessemostipak/hotel-booking-demand](https://www.kaggle.com/datasets/jessemostipak/hotel-booking-demand).
-- **IMDb**: đánh giá phim với hai nhãn cảm xúc. Dùng train làm development và test
-  làm holdout. Nguồn: [Hugging Face — stanfordnlp/imdb](https://huggingface.co/datasets/stanfordnlp/imdb).
+Source checksums, versions, deduplication and splits are documented in the first chapter.
 
-Phase 2 sẽ cố định version/SHA-256 của Hotel và revision của IMDb, kiểm tra điều
-kiện dữ liệu, loại trùng và chia tập. Phase 1 không tải dữ liệu.
+## Chapters
 
-## Cấu trúc chương theo V3
+1. **Tabular EDA**: data audit and preparation, distributions, correlation and missing values.
+2. **Tabular preprocessing**: imputation, outlier treatment, scaling, categorical encoding, feature selection and dimensionality reduction.
 
-1. `01_EDA_tabular.ipynb`: phân phối, tương quan và giá trị thiếu.
-2. `02_preprocessing_tabular.ipynb`: tiền xử lý, lựa chọn đặc trưng và đánh giá.
-3. `03_EDA_text.ipynb`: thống kê văn bản và phân phối Zipf.
-4. `04_preprocessing_text.ipynb`: chuẩn hóa, tokenization và biểu diễn văn bản.
-5. `report.md`: so sánh tổng hợp, thảo luận, hạn chế và kết luận.
+The text chapters and the final report are not completed yet.
 
-Các chương sẽ được đưa vào mục lục khi có nội dung ở phase tương ứng. Bản cuối
-phải chạy sạch toàn bộ notebook với `FAST=False`, có đầy đủ bảng kết quả và
-vượt qua kiểm tra xuất bản trong GitHub Actions. CI chỉ dựng book từ output đã
-chạy local, không thực thi lại notebook.
+## Reading the results
+
+The reported experiments use the full data (`FAST=False`) and seed 42. Scores are development cross-validation results; no holdout performance is reported. The book shows saved notebook outputs and does not run code during the build.

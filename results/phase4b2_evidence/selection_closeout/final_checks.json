@@ -1,0 +1,23 @@
+{
+  "status": "PASS",
+  "protected_files": 3125,
+  "changed_protected_files": [],
+  "original_51_cells_preserved": true,
+  "section47_cells": 9,
+  "executed_reporting_cells": 4,
+  "notebook_errors": [],
+  "control_characters": [],
+  "frozen_source_matches_full_manifest": {
+    "src/config.py": true,
+    "src/tabular.py": true
+  },
+  "book_build_warningiserror": "PASS",
+  "git_diff_check": "PASS",
+  "read_only_full_verification": "PASS",
+  "notebook_sha256": "aa75673c343501df265863e27d1332fa61525cb42033aba7ff7b3de42289f921",
+  "book_build_log_sha256": "19bf03156f84c0f6f4f0055f2e707241e3f62e19c4337619b5f3b5378c65c729",
+  "audit_script_sha256": "10bfb85333d0fd59f2c475e43040b0d829b5b8ff09228a8624eb7871e93a7571",
+  "full_experiment_rerun": false,
+  "total_wall_clock_seconds": null,
+  "cv_compute_seconds": 19.866022299887845
+}

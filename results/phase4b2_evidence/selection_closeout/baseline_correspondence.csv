@@ -1,0 +1,6 @@
+fold,f1_macro,rows,predictions_exact,probabilities_exact
+1,0.7926583362748558,5187,True,True
+2,0.8103321008753734,5186,True,True
+3,0.8018642986438766,5186,True,True
+4,0.8028245931783932,5186,True,True
+5,0.7990686550159536,5186,True,True

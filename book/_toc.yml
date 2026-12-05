@@ -2,3 +2,4 @@ format: jb-book
 root: index
 chapters:
   - file: 01_EDA_tabular
+  - file: 02_preprocessing_tabular
