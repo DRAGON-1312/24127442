@@ -37,7 +37,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install pinned book builder
-        run: python -m pip install jupyter-book==1.0.4.post1
+        run: python -m pip install -c constraints.txt jupyter-book==1.0.4.post1
       - name: Validate publication stage and saved results
         id: publication
         shell: python
@@ -104,11 +104,15 @@ jobs:
                           execution = cell.get('execution_count')
                           require(type(execution) is int and execution == count, f'{p}: execution_count must run sequentially from 1')
                   require(count > 0, f'{p}: no executed code')
+              runpy.run_path('scripts/validate_submission.py')['validate']()
               print('Final publication checks passed: FAST=False, executed notebooks, required results and report.')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write('publish=' + ('false' if stage == 'development' else 'true') + '\n')
       - name: Build book without notebook execution
         run: jupyter-book build book/ --all --warningiserror --keep-going
+      - name: Validate final HTML, figures and links
+        if: env.PUBLICATION_STAGE == 'final'
+        run: python -B scripts/validate_submission.py --html
       - uses: actions/upload-pages-artifact@v4
         if: steps.publication.outputs.publish == 'true'
         with:

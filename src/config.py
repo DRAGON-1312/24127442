@@ -546,6 +546,41 @@ PHASE4C_STAGE_RESULTS = {
 PHASE4C_RESULTS = ['results/' + n for n in PHASE4C_SCHEMAS]
 REQUIRED_RESULTS += PHASE4C_RESULTS
 
+# Phase 7 publication registry only; accepted Text algorithms and caches are unchanged.
+TEXT_RESULTS = [
+    "results/text_benchmark.csv",
+    "results/text_eda_length.csv",
+    "results/text_eda_length_tests.csv",
+    "results/text_eda_top50.csv",
+    "results/text_eda_ttr.csv",
+    "results/text_eda_zipf.csv",
+    "results/text_lexical_collision.csv",
+    "results/text_lexical_cv.csv",
+    "results/text_lexical_groups.csv",
+    "results/text_lexical_selection.csv",
+    "results/text_norm_diagnostics.csv",
+    "results/text_norm_steps.csv",
+    "results/text_repr_cosines.csv",
+    "results/text_repr_describe.csv",
+    "results/text_repr_sample.csv",
+    "results/text_repr_tsne.csv",
+    "results/text_runtime_estimate.csv",
+    "results/text_stopwords_cv.csv",
+    "results/text_stopwords_mi.csv",
+    "results/text_stopwords_mi_words.csv",
+    "results/text_stopwords_selection.csv",
+    "results/text_stopwords_vocab.csv",
+    "results/text_st_cluster.csv",
+    "results/text_st_contingency.csv",
+    "results/text_st_cv.csv",
+    "results/text_st_encoding.csv",
+    "results/text_st_examples.csv",
+    "results/text_tokenization.csv",
+    "results/text_w2v_neighbours.csv",
+    "results/text_w2v_training.csv",
+]
+REQUIRED_RESULTS += TEXT_RESULTS
+
 
 def required_results_for_phase(phase):
     later = [] if phase >= 4 else PHASE4_SELECTION_RESULTS + PHASE4C_RESULTS

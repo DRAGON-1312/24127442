@@ -222,9 +222,15 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Phase 1: local runtime, book output and datasets/caches
+# Local runtime, book output and datasets/caches
 .python311/
 python-3.11.9-amd64.exe
 book/_build/
 data/raw/
 data/processed/
+
+# Submission documentation must be visible even when a local exclude hides /docs/.
+!docs/
+!docs/reproduction.md
+!docs/tested_environment.json
+!docs/submission_evidence.json

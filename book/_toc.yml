@@ -5,3 +5,4 @@ chapters:
   - file: 02_preprocessing_tabular
   - file: 03_EDA_text
   - file: 04_preprocessing_text
+  - file: report

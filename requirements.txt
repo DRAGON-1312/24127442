@@ -1,4 +1,4 @@
-# Python 3.11. Direct packages authorized by V3 section 2 only.
+# Python 3.11. Analysis packages authorized by the assignment.
 # pip installs their transitive dependencies; project code must not import
 # unapproved transitive packages directly.
 -c constraints.txt
@@ -15,7 +15,8 @@ imbalanced-learn==0.12.4
 torch==2.5.1
 kagglehub==0.3.6
 datasets==3.2.0
-# V3 requires instructor confirmation before Phase 6 usage.
+# Explicitly named in the assignment's BPE and advanced Text tasks.
+# This authorization does not claim separate instructor approval.
 tokenizers==0.21.0
 sentence-transformers==3.3.1
 # Build/kernel tools; not analysis libraries.
