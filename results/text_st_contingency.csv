@@ -1,0 +1,9 @@
+representation,cluster,label,count
+tfidf_1_2,0,0,466
+tfidf_1_2,0,1,599
+tfidf_1_2,1,0,1021
+tfidf_1_2,1,1,914
+sentence_transformer,0,0,557
+sentence_transformer,0,1,864
+sentence_transformer,1,0,930
+sentence_transformer,1,1,649

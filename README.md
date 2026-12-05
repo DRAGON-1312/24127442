@@ -5,7 +5,7 @@
 - Repository: <https://github.com/DRAGON-1312/24127442>
 - GitHub Pages: <https://dragon-1312.github.io/24127442/>
 
-The project studies statistics, preprocessing pipelines and their measured effect on tabular and text data. The method specification is **Design V3.6** (frozen). The tabular exploratory analysis and the tabular preprocessing experiments (Sections 4.3–4.10) are complete. The text exploratory analysis (Section 5.1, Chapter 3) is also complete, on the development set only. Text normalisation, tokenisation, stop-word removal, stemming and lemmatisation (Sections 5.2–5.5, Chapter 4) are complete. The remaining text preprocessing sections and the final report are not completed yet.
+The project studies statistics, preprocessing pipelines and their measured effect on tabular and text data. The method specification is **Design V3.6** (frozen). The tabular exploratory analysis and the tabular preprocessing experiments (Sections 4.3–4.10) are complete. The text exploratory analysis (Section 5.1, Chapter 3) is also complete, on the development set only. Text preprocessing (Sections 5.2–5.7, Chapter 4) is complete: normalisation, tokenisation, stop words, stemming and lemmatisation, vectorisation and sentence embeddings. The final report is not completed yet.
 
 ## Data
 
@@ -35,8 +35,8 @@ Prepared data keep provenance version V3.2.
 | `book/01_EDA_tabular.ipynb` | Data audit, preparation, distributions, correlation, missing values |
 | `book/02_preprocessing_tabular.ipynb` | Sections 4.3–4.10: imputation, outliers, scaling, encoding, feature selection, class imbalance, final pipeline, ablation and holdout |
 | `book/03_EDA_text.ipynb` | Section 5.1: text exploratory analysis on the IMDb development set |
-| `book/04_preprocessing_text.ipynb` | Sections 5.2–5.5: normalisation, tokenisation, stop words, stemming and lemmatisation |
-| `src/text.py` | Section 5.1–5.5 helpers, including `draw_wordcloud` (own implementation) and verification |
+| `book/04_preprocessing_text.ipynb` | Sections 5.2–5.7: normalisation, tokenisation, stop words, stemming and lemmatisation, vectorisation and sentence embeddings |
+| `src/text.py` | Section 5.1–5.7 helpers, including `draw_wordcloud` (own implementation) and verification |
 | `src/config.py` | Parameters, sources and result schemas |
 | `src/data.py` | Acquisition, qualification and preparation |
 | `src/stats_utils.py` | `little_mcar_test`, `vif_table` (own implementations) |
@@ -150,6 +150,32 @@ The two sections are in Chapter 4, so the execution command above runs them too 
 ```
 
 Results are saved as `results/text_stopwords_*.csv` and `results/text_lexical_*.csv`. This verification recomputes the stop-word vocabulary and mutual-information tables and checks the cross-validation tables and selections; it does not refit the classifiers or open the holdout.
+
+## Vectorisation and sentence embeddings (Sections 5.6–5.7)
+
+Decisions approved by the student on 2026-12-05:
+
+- **Library (G-03):** `sentence-transformers` 3.3.1, because the assignment names it. No instructor confirmation is recorded.
+- **Model (G-05):** `sentence-transformers/all-MiniLM-L6-v2` at revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` (Apache-2.0). The files are stored in `data/raw/models/`, downloaded there on first use if absent, and checked by SHA-256. The weights hash equals the published value; the small files were first checked against the published Git SHA-1.
+- **Word2Vec profile (G-07):** CPU only (the pinned PyTorch is the CPU build). Thread counts 1, 8 and 16 were benchmarked; the fastest profile with bit-identical repeat runs is frozen in `results/text_benchmark.csv`.
+- **Word2Vec streams (G-11):** a separate seeded random stream per purpose and a 2^20-pair shuffle buffer. One model is trained, on the development set.
+
+Run the saved stages first, then refresh the notebook, which reuses them:
+
+```powershell
+Remove-Item Env:DM_TEXT_MODE -ErrorAction SilentlyContinue
+$env:PYTHONHASHSEED = '0'
+& .\.venv\Scripts\python.exe -B -X utf8 -m src.text run --section all
+& .\.venv\Scripts\python.exe -B -X utf8 -m nbconvert --to notebook --execute --inplace book\04_preprocessing_text.ipynb --ExecutePreprocessor.timeout=7200
+& .\.venv\Scripts\python.exe -B -X utf8 -m src.text verify --section 5.6-5.7
+& .\.venv\Scripts\python.exe -B -X utf8 -m unittest tests.test_text_vectors
+```
+
+On the reference machine (CPU, 8 threads) the saved stages took 16 minutes and the notebook execution that reused them about 5 minutes.
+
+To follow progress from a second terminal: `Get-Content data\processed\full\phase5\progress.log -Wait -Tail 20`. To resume after an interruption, run the same `run` command again: finished stages are reused, Word2Vec continues from the last completed epoch and sentence encoding from the last saved block of 1,024 reviews.
+
+`python -m src.text bench` repeats the benchmark and rewrites the frozen profile; it is not needed for a normal run. Checkpoints and embeddings are kept in `data/processed/full/phase5/` and are not committed.
 
 ## Build and publish the book
 

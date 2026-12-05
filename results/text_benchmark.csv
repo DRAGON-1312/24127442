@@ -1,0 +1,7 @@
+component,threads,run1_seconds,run2_seconds,units_per_second,identical,chosen,torch,processor
+word2vec,1,16.99872959998902,16.289994699996896,164503.75059888724,True,False,2.5.1+cpu,"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD"
+word2vec,8,10.362558499997249,10.327098700014176,264679.10739463463,True,True,2.5.1+cpu,"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD"
+word2vec,16,12.442863800009945,12.728915200015763,217549.97928411842,True,False,2.5.1+cpu,"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD"
+sentence_transformer,1,15.340368199977092,,16.68799579402418,,False,2.5.1+cpu,"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD"
+sentence_transformer,8,4.143922699993709,,61.77721413586905,,True,2.5.1+cpu,"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD"
+sentence_transformer,16,4.222505699988687,,60.62750844852284,,False,2.5.1+cpu,"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD"

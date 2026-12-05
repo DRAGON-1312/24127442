@@ -1,20 +1,24 @@
-"""Text helpers for the IMDb data (Design V3.6): Sections 5.1-5.5.
+"""Text helpers for the IMDb data (Design V3.6): Sections 5.1-5.7.
 
 Everything is computed and fitted on the development split (the official training
 set). The holdout is read by one function only, for the descriptive
 out-of-vocabulary benchmark of Section 5.3. `python -m src.text verify
-[--section 5.2-5.3|5.4-5.5]` checks and recomputes development results and compares them with the
-saved files; it never opens the holdout.
+[--section 5.2-5.3|5.4-5.5|5.6-5.7]` checks and recomputes development results and compares them with the
+saved files; it never opens the holdout. For Sections 5.6-5.7,
+`bench` freezes the CPU profile and `run` trains or resumes the saved artifacts.
 """
 import argparse
 import hashlib
 import html
 import json
 import os
+import platform
 import re
 import sys
+import time
 import unicodedata
 import urllib.request
+import warnings
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -26,13 +30,20 @@ import nltk
 import numpy as np
 import pandas as pd
 from nltk.stem import PorterStemmer, SnowballStemmer, WordNetLemmatizer
+from scipy import sparse
 from scipy.stats import mannwhitneyu
+from sklearn.cluster import KMeans
+from sklearn.decomposition import PCA, TruncatedSVD
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
 from sklearn.feature_selection import mutual_info_classif
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import f1_score
+from sklearn.manifold import TSNE
+from sklearn.metrics import f1_score, silhouette_score
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import normalize as normalize_rows
+from sklearn.svm import LinearSVC
 from statsmodels.stats.multitest import multipletests
 
 from src import config
@@ -960,6 +971,741 @@ def verify_lexical(mode="full"):
     return failures
 
 
+# ---------------------------------------------------------------- Section 5.6
+
+W2V = {"dim": 100, "window": 5, "negatives": 5, "min_count": 5, "subsample": 1e-3, "epochs": 3,
+       "batch": 4096, "lr": 0.003, "buffer": 2 ** 20}
+RNG_PURPOSES = ("init", "subsample", "documents", "pairs", "negatives", "sample", "cosine")
+REPRESENTATIONS = ("bow", "tfidf_1_1", "tfidf_1_2", "tfidf_1_3", "word2vec")
+SAMPLE_DOCS = 3000
+PAIR_COUNTS = (("same_neg", 1000), ("same_pos", 1000), ("different", 2000))
+THREAD_PROFILES = (1, 8, 16)
+BENCH_DOCS = 2000
+NEIGHBOUR_WORDS = ("good", "bad", "boring", "actor", "movie", "not")
+
+
+def stream_rng(purpose, seed=config.SEED):
+    """A separate random stream for every purpose (gate G-11, approved 2026-12-05)."""
+    return np.random.default_rng([seed, RNG_PURPOSES.index(purpose)])
+
+
+def phase_dir(mode):
+    return config.PROCESSED_DIR / ("full" if mode == "full" else "fast") / "phase5"
+
+
+def log_progress(mode, message):
+    line = f"{time.strftime('%H:%M:%S')}  {message}"
+    print(line, flush=True)
+    if mode is not None:
+        phase_dir(mode).mkdir(parents=True, exist_ok=True)
+        with open(phase_dir(mode) / "progress.log", "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+
+def corpus_sha256(tokens):
+    return _sha256("\n".join(" ".join(d) for d in tokens).encode("utf-8"))
+
+
+def w2v_corpus(tokens, min_count=W2V["min_count"]):
+    """Vocabulary by (-count, word), and every review as ids of in-vocabulary words."""
+    counts = Counter(t for document in tokens for t in document)
+    words = [w for w, n in ranked(counts) if n >= min_count]
+    index = {w: i for i, w in enumerate(words)}
+    documents = [np.array([index[t] for t in d if t in index], dtype=np.int64) for d in tokens]
+    return words, np.array([counts[w] for w in words], dtype=np.int64), documents
+
+
+def keep_probability(counts, threshold=W2V["subsample"]):
+    """Subsampling: an occurrence of w is kept with probability min(1, sqrt(t / f(w)))."""
+    return np.minimum(1.0, np.sqrt(threshold / (counts / counts.sum())))
+
+
+def negative_cdf(counts):
+    weights = counts.astype(float) ** 0.75
+    return np.cumsum(weights) / weights.sum()
+
+
+def draw_negatives(cdf, shape, rng):
+    return np.minimum(np.searchsorted(cdf, rng.random(shape), side="right"), len(cdf) - 1)
+
+
+def window_pairs(ids, document, window=W2V["window"]):
+    """All (centre, context) pairs at distance <= window inside the same review."""
+    centres, contexts = [], []
+    for distance in range(1, window + 1):
+        same = document[:-distance] == document[distance:]
+        left, right = ids[:-distance][same], ids[distance:][same]
+        centres += [left, right]
+        contexts += [right, left]
+    return np.concatenate(centres), np.concatenate(contexts)
+
+
+def pair_batches(documents, keep, rngs, batch=W2V["batch"], buffer=W2V["buffer"], chunk=500):
+    """One epoch of shuffled pair batches: (centres, contexts, share of reviews read, tokens kept).
+
+    Reviews are visited in random order; pairs are shuffled in a bounded buffer.
+    """
+    order = rngs["documents"].permutation(len(documents))
+    centres, contexts, size, kept = [], [], 0, 0
+    for start in range(0, len(order), chunk):
+        part = [documents[i] for i in order[start:start + chunk]]
+        ids = np.concatenate(part)
+        document = np.repeat(np.arange(len(part)), [len(d) for d in part])
+        mask = rngs["subsample"].random(len(ids)) < keep[ids]
+        kept += int(mask.sum())
+        a, b = window_pairs(ids[mask], document[mask])
+        centres.append(a)
+        contexts.append(b)
+        size += len(a)
+        last = start + chunk >= len(order)
+        while size >= buffer or (last and size):
+            a, b = np.concatenate(centres), np.concatenate(contexts)
+            take = min(buffer, len(a))
+            shuffled = rngs["pairs"].permutation(take)
+            whole = take if (last and take == len(a)) else take - take % batch
+            for first in range(0, whole, batch):
+                rows = shuffled[first:min(first + batch, whole)]
+                yield a[rows], b[rows], min(1.0, (start + chunk) / len(order)), kept
+            rest = shuffled[whole:]
+            centres = [np.concatenate([a[rest], a[take:]])]
+            contexts = [np.concatenate([b[rest], b[take:]])]
+            size = len(centres[0])
+            if size < batch and not last:
+                break
+
+
+def _atomic_torch_save(payload, path):
+    import torch
+    temporary = path.with_suffix(".tmp")
+    torch.save(payload, temporary)
+    os.replace(temporary, path)
+
+
+def train_word2vec(tokens, threads=1, epochs=W2V["epochs"], seed=config.SEED, checkpoint=None,
+                   stop_after=None, max_batches=None, mode=None, **overrides):
+    """Skip-gram with negative sampling (own implementation in PyTorch, CPU).
+
+    A checkpoint is written after every epoch; calling again with the same
+    arguments continues from it and gives the same result as one uninterrupted run.
+    """
+    import torch
+    settings = {**W2V, **overrides}
+    torch.set_num_threads(threads)
+    torch.use_deterministic_algorithms(True)
+    words, counts, documents = w2v_corpus(tokens, settings["min_count"])
+    keep, cdf = keep_probability(counts, settings["subsample"]), negative_cdf(counts)
+    rngs = {name: stream_rng(name, seed) for name in ("init", "subsample", "documents", "pairs", "negatives")}
+    dim = settings["dim"]
+    inputs = torch.nn.Embedding(len(words), dim, sparse=True)
+    outputs = torch.nn.Embedding(len(words), dim, sparse=True)
+    with torch.no_grad():
+        start_values = rngs["init"].uniform(-0.5 / dim, 0.5 / dim, (len(words), dim))
+        inputs.weight.copy_(torch.from_numpy(start_values.astype(np.float32)))
+        outputs.weight.zero_()
+    optimizer = torch.optim.SparseAdam([inputs.weight, outputs.weight], lr=settings["lr"])
+    history, done = [], 0
+    key = _sha256(json.dumps([settings, threads, epochs, seed, corpus_sha256(tokens)]).encode())
+    if checkpoint is not None and checkpoint.is_file():
+        state = torch.load(checkpoint, weights_only=True)
+        if state["key"] == key:
+            with torch.no_grad():
+                inputs.weight.copy_(state["inputs"])
+                outputs.weight.copy_(state["outputs"])
+            optimizer.load_state_dict(state["optimizer"])
+            for name, rng_state in state["rngs"].items():
+                rngs[name].bit_generator.state = rng_state
+            history, done = state["history"], state["epoch"]
+            log_progress(mode, f"word2vec: resumed after epoch {done}")
+    for epoch in range(done + 1, (stop_after or epochs) + 1):
+        started = time.perf_counter()
+        total_loss, n_pairs, hits, kept, step = 0.0, 0, 0, 0, 0
+        for centres, contexts, share, kept in pair_batches(documents, keep, rngs, settings["batch"],
+                                                           settings["buffer"]):
+            negatives = draw_negatives(cdf, (len(centres), settings["negatives"]), rngs["negatives"])
+            hits += int((negatives == contexts[:, None]).sum())
+            vectors = inputs(torch.from_numpy(centres))
+            positive = (vectors * outputs(torch.from_numpy(contexts))).sum(1)
+            noise = torch.bmm(outputs(torch.from_numpy(negatives)), vectors.unsqueeze(2)).squeeze(2)
+            loss = -(torch.nn.functional.logsigmoid(positive)
+                     + torch.nn.functional.logsigmoid(-noise).sum(1)).mean()
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            total_loss += loss.item() * len(centres)
+            n_pairs += len(centres)
+            step += 1
+            if mode is not None and step % 1000 == 0:
+                seconds = time.perf_counter() - started
+                log_progress(mode, f"word2vec epoch {epoch}/{epochs}: {share:.0%} of reviews, "
+                                   f"{n_pairs / seconds:,.0f} pairs/s, mean loss {total_loss / n_pairs:.4f}, "
+                                   f"about {seconds / share * (1 - share) / 60:.1f} min left in epoch")
+            if max_batches and step >= max_batches:
+                break
+        history.append({"epoch": epoch, "vocab_size": len(words),
+                        "tokens_kept_share": kept / int(counts.sum()), "n_pairs": n_pairs,
+                        "accidental_hits": hits, "mean_loss": total_loss / n_pairs,
+                        "train_seconds": time.perf_counter() - started})
+        if mode is not None:
+            log_progress(mode, f"word2vec epoch {epoch}/{epochs} finished: mean loss "
+                               f"{history[-1]['mean_loss']:.4f}, {history[-1]['train_seconds']:.0f} s")
+        if checkpoint is not None:
+            checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_torch_save({"key": key, "epoch": epoch, "inputs": inputs.weight.detach().clone(),
+                                "outputs": outputs.weight.detach().clone(),
+                                "optimizer": optimizer.state_dict(),
+                                "rngs": {n: r.bit_generator.state for n, r in rngs.items()},
+                                "history": history}, checkpoint)
+    return {"words": words, "counts": counts, "vectors": inputs.weight.detach().numpy().copy(),
+            "history": pd.DataFrame(history)}
+
+
+def document_vectors(tokens, words, vectors):
+    """Mean vector of the in-vocabulary tokens of each review; zero if there is none."""
+    index = {w: i for i, w in enumerate(words)}
+    result = np.zeros((len(tokens), vectors.shape[1]))
+    for row, document in enumerate(tokens):
+        ids = [index[t] for t in document if t in index]
+        if ids:
+            result[row] = vectors[ids].mean(axis=0, dtype=np.float64)
+    return result
+
+
+def nearest_words(words, vectors, queries=NEIGHBOUR_WORDS, k=8):
+    unit = normalize_rows(vectors.astype(np.float64))
+    index = {w: i for i, w in enumerate(words)}
+    rows = []
+    for query in queries:
+        if query not in index:
+            continue
+        similarity = unit @ unit[index[query]]
+        order = [i for i in np.argsort(-similarity, kind="stable") if i != index[query]][:k]
+        rows += [{"word": query, "rank": r, "neighbour": words[i], "cosine": similarity[i]}
+                 for r, i in enumerate(order, 1)]
+    return pd.DataFrame(rows)
+
+
+def sparse_matrix(name, streams):
+    """BoW or TF-IDF with n-grams 1..n (min_df=5), fitted on `streams`."""
+    if name == "bow":
+        vectorizer = _vectorizer(CountVectorizer, min_df=5, dtype=np.float64)
+    else:
+        n = int(name.rsplit("_", 1)[1])
+        vectorizer = _vectorizer(TfidfVectorizer, min_df=5, ngram_range=(1, n), dtype=np.float64)
+    return vectorizer, vectorizer.fit_transform(streams)
+
+
+def matrix_statistics(matrix):
+    if sparse.issparse(matrix):
+        nnz = int(matrix.count_nonzero())
+        zero_rows = np.asarray((matrix != 0).sum(axis=1)).ravel() == 0
+        size = matrix.data.nbytes + matrix.indices.nbytes + matrix.indptr.nbytes
+    else:
+        nnz = int(np.count_nonzero(matrix))
+        zero_rows = ~(matrix != 0).any(axis=1)
+        size = matrix.nbytes
+    return {"dimension": matrix.shape[1], "nnz": nnz,
+            "sparsity": 1 - nnz / (matrix.shape[0] * matrix.shape[1]), "matrix_mb": size / 1e6}, zero_rows
+
+
+def draw_pairs(labels, eligible, rng, counts=PAIR_COUNTS):
+    """Distinct unordered pairs of eligible rows for each pair type."""
+    groups = {y: eligible[labels[eligible] == y] for y in (0, 1)}
+    rows = []
+    for name, n in counts:
+        first, second = {"same_neg": (0, 0), "same_pos": (1, 1), "different": (0, 1)}[name]
+        a, b = groups[first], groups[second]
+        possible = len(a) * (len(a) - 1) // 2 if first == second else len(a) * len(b)
+        if possible < n:
+            raise ValueError(f"Not enough eligible pairs for {name}: {possible} < {n}")
+        chosen = set()
+        while len(chosen) < n:
+            i, j = int(rng.choice(a)), int(rng.choice(b))
+            if i != j:
+                chosen.add((min(i, j), max(i, j)))
+        rows += [(name, i, j) for i, j in sorted(chosen)]
+    return pd.DataFrame(rows, columns=["pair_type", "i", "j"])
+
+
+def pair_cosines(matrix, pairs):
+    unit = normalize_rows(matrix)
+    a, b = unit[pairs.i.to_numpy()], unit[pairs.j.to_numpy()]
+    product = a.multiply(b) if sparse.issparse(a) else a * b
+    return np.asarray(product.sum(axis=1)).ravel()
+
+
+def tsne_2d(matrix):
+    """t-SNE of L2-normalised rows after reduction to 50 components."""
+    unit = normalize_rows(matrix)
+    if sparse.issparse(unit):
+        reduced = TruncatedSVD(n_components=50, random_state=config.SEED).fit_transform(unit)
+    else:
+        reduced = PCA(n_components=50, random_state=config.SEED).fit_transform(unit)
+    return TSNE(n_components=2, perplexity=30, init="pca", learning_rate="auto", max_iter=1000,
+                random_state=config.SEED).fit_transform(reduced)
+
+
+def describe_representations(frame, tokens, docvec, mode):
+    labels = frame.label.to_numpy()
+    streams = remove_words(tokens, frozenset())
+    matrices, rows, zero = {}, {}, np.zeros(len(frame), dtype=bool)
+    for name in REPRESENTATIONS:
+        log_progress(mode, f"representations: building {name}")
+        matrices[name] = docvec if name == "word2vec" else sparse_matrix(name, streams)[1]
+        rows[name], empty = matrix_statistics(matrices[name])
+        rows[name]["n_zero_dev"] = int(empty.sum())
+        zero |= empty
+    eligible = np.flatnonzero(~zero)
+    pairs = draw_pairs(labels, eligible, stream_rng("cosine"))
+    sample = np.sort(stream_rng("sample").choice(eligible, min(SAMPLE_DOCS, len(eligible)), replace=False))
+    cosines, points = [], []
+    for name, matrix in matrices.items():
+        log_progress(mode, f"representations: cosine, silhouette and t-SNE for {name}")
+        values = pair_cosines(matrix, pairs)
+        same = values[(pairs.pair_type != "different").to_numpy()]
+        different = values[(pairs.pair_type == "different").to_numpy()]
+        rows[name].update({
+            "n_common": len(eligible), "cos_same_mean": same.mean(), "cos_same_sd": same.std(ddof=1),
+            "cos_same_median": np.median(same), "cos_diff_mean": different.mean(),
+            "cos_diff_sd": different.std(ddof=1), "cos_diff_median": np.median(different),
+            "cos_gap": same.mean() - different.mean(),
+            "label_silhouette": silhouette_score(matrix[sample], labels[sample], metric="cosine")})
+        cosines.append(pd.DataFrame({"representation": name, "pair_type": pairs.pair_type, "cosine": values}))
+        xy = tsne_2d(matrix[sample])
+        points.append(pd.DataFrame({"representation": name, "source_row_id": frame.source_row_id.to_numpy()[sample],
+                                    "label": labels[sample], "x": xy[:, 0], "y": xy[:, 1]}))
+    table = pd.DataFrame([{"representation": name, **rows[name]} for name in REPRESENTATIONS])
+    ids = pd.DataFrame({"source_row_id": frame.source_row_id.to_numpy()[sample]})
+    return table, pd.concat(cosines, ignore_index=True), pd.concat(points, ignore_index=True), ids
+
+
+# ------------------------------------------------------------ resumable stages
+
+def _file_sha256(path):
+    payload = path.read_bytes()
+    return _sha256(payload.replace(b"\r\n", b"\n") if path.suffix == ".csv" else payload)
+
+
+def _stage(mode, name, key, outputs, build):
+    """Run `build` unless this stage already finished for the same inputs.
+
+    `outputs` are the files it must create; their hashes are kept in a manifest.
+    """
+    manifest_path = phase_dir(mode) / "vector_manifest.json"
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
+    entry = manifest.get(name)
+    if entry and entry["key"] == key and all(
+            p.is_file() and _file_sha256(p) == entry["files"].get(p.name) for p in outputs):
+        log_progress(mode, f"{name}: reused saved results")
+        return
+    log_progress(mode, f"{name}: started")
+    started = time.perf_counter()
+    build()
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else {}
+    manifest[name] = {"key": key, "files": {p.name: _file_sha256(p) for p in outputs},
+                      "seconds": time.perf_counter() - started}
+    temporary = manifest_path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(manifest, indent=1))
+    os.replace(temporary, manifest_path)
+    log_progress(mode, f"{name}: finished in {time.perf_counter() - started:.0f} s")
+
+
+def _key(*parts):
+    return _sha256(json.dumps(parts).encode("utf-8"))
+
+
+def check_selected_stream(mode):
+    """Sections 5.6-5.7 use the stream chosen in 5.4-5.5, which is `none` for both."""
+    if mode != "full":
+        return
+    for name in ("text_stopwords_selection", "text_lexical_selection"):
+        table = pd.read_csv(results_dir(mode) / f"{name}.csv")
+        if table.candidate[table.selected].tolist() != ["none"]:
+            raise RuntimeError(f"{name}.csv no longer selects `none`; update the input stream first")
+
+
+def chosen_threads(component, mode):
+    """Thread profile frozen by `python -m src.text bench`; smoke runs use one thread."""
+    if mode != "full":
+        return 1
+    path = results_dir(mode) / "text_benchmark.csv"
+    if not path.is_file():
+        raise RuntimeError("Run `python -m src.text bench` first (benchmark profile not frozen)")
+    table = pd.read_csv(path)
+    return int(table[(table.component == component) & table.chosen].threads.iloc[0])
+
+
+def build_vectors(frame, tokens, mode="full"):
+    """Section 5.6: train or reuse Word2Vec, then describe every representation."""
+    check_selected_stream(mode)
+    folder, results = phase_dir(mode), results_dir(mode)
+    folder.mkdir(parents=True, exist_ok=True)
+    results.mkdir(parents=True, exist_ok=True)
+    threads = chosen_threads("word2vec", mode)
+    corpus = corpus_sha256(tokens)
+    vectors_path, vocab_path = folder / "w2v_full_vectors.npy", folder / "w2v_full_vocab.csv"
+    docvec_path = folder / "docvec_w2v_full.npy"
+    w2v_outputs = [vectors_path, vocab_path, docvec_path, results / "text_w2v_training.csv",
+                   results / "text_w2v_neighbours.csv"]
+
+    def build_w2v():
+        model = train_word2vec(tokens, threads=threads, checkpoint=folder / "w2v_full.pt", mode=mode)
+        np.save(vectors_path, model["vectors"])
+        pd.DataFrame({"word": model["words"], "count": model["counts"]}).to_csv(
+            vocab_path, index=False, lineterminator="\n")
+        np.save(docvec_path, document_vectors(tokens, model["words"], model["vectors"]))
+        save_result("text_w2v_training", model["history"].assign(threads=threads), mode)
+        save_result("text_w2v_neighbours", nearest_words(model["words"], model["vectors"]), mode)
+
+    w2v_key = _key("w2v", W2V, threads, config.SEED, corpus)
+    _stage(mode, "word2vec", w2v_key, w2v_outputs, build_w2v)
+
+    names = ("text_repr_describe", "text_repr_cosines", "text_repr_tsne", "text_repr_sample")
+    describe_outputs = [results / f"{n}.csv" for n in names]
+
+    def build_description():
+        tables = describe_representations(frame, tokens, np.load(docvec_path), mode)
+        for name, table in zip(names, tables):
+            save_result(name, table, mode)
+
+    _stage(mode, "representations", _key("describe", w2v_key, _file_sha256(docvec_path)),
+           describe_outputs, build_description)
+    loaded = {n: pd.read_csv(results / f"{n}.csv", keep_default_na=False, na_values=[""])
+              for n in names + ("text_w2v_training", "text_w2v_neighbours")}
+    return loaded
+
+
+# ---------------------------------------------------------------- Section 5.7
+
+# Gate G-03 (library) and G-05 (revision and files) approved by the student on
+# 2026-12-05. The weights hash equals the value published on the model hub; the
+# small files were checked against the published Git SHA-1 before these SHA-256
+# values were recorded.
+ST_ID = "sentence-transformers/all-MiniLM-L6-v2"
+ST_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+ST_FILES = {
+    "1_Pooling/config.json": "4be450dde3b0273bb9787637cfbd28fe04a7ba6ab9d36ac48e92b11e350ffc23",
+    "README.md": "dcd602d2fd35c203a247304a06fec6654a12f7941b739f9221a064fe8dc3b7f0",
+    "config.json": "953f9c0d463486b10a6871cc2fd59f223b2c70184f49815e7efbcab5d8908b41",
+    "config_sentence_transformers.json": "061ca9d39661d6c6d6de5ba27f79a1cd5770ea247f8d46412a68a498dc5ac9f3",
+    "model.safetensors": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db",
+    "modules.json": "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf",
+    "sentence_bert_config.json": "fc1993fde0a95c24ec6c022539d41cf6e2f7c9721e5415d6fb6897472a9cd4b7",
+    "special_tokens_map.json": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
+    "tokenizer.json": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
+    "tokenizer_config.json": "acb92769e8195aabd29b7b2137a9e6d6e25c476a4f15aa4355c233426c61576b",
+    "vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+}
+ST_DIR = config.RAW_DIR / "models" / "all-MiniLM-L6-v2" / ST_REVISION
+ST_MAX_TOKENS = 256
+ST_CHUNK = 1024
+ST_EXAMPLES = (
+    ("same meaning, different words", "The movie was wonderful.", "A truly great film."),
+    ("same meaning, different words", "The acting is terrible.", "The performances are awful."),
+    ("negation", "The movie was good.", "The movie was not good."),
+    ("unrelated", "The movie was wonderful.", "My train arrived late."),
+)
+
+
+def st_input(text):
+    """Model input: HTML removed and spaces collapsed; case and punctuation kept."""
+    return s6_space(s2_html(text))
+
+
+def ensure_st_model():
+    for name, digest in ST_FILES.items():
+        path = ST_DIR / name
+        if not path.is_file():
+            url = f"https://huggingface.co/{ST_ID}/resolve/{ST_REVISION}/{name}"
+            request = urllib.request.Request(url, headers={"User-Agent": "generic-client"})
+            with urllib.request.urlopen(request) as response:
+                payload = response.read()
+            if _sha256(payload) != digest:
+                raise RuntimeError(f"Model file checksum mismatch: {name}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(payload)
+        if _sha256(path.read_bytes()) != digest:
+            raise RuntimeError(f"Model file checksum mismatch: {name}")
+    return ST_DIR
+
+
+def load_st_model():
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    os.environ["TOKENIZERS_PARALLELISM"] = "false"
+    from sentence_transformers import SentenceTransformer
+    model = SentenceTransformer(str(ensure_st_model()), device="cpu")
+    model.max_seq_length = ST_MAX_TOKENS
+    assert [type(m).__name__ for m in model] == ["Transformer", "Pooling", "Normalize"]
+    assert model.get_sentence_embedding_dimension() == 384
+    model.eval()
+    return model
+
+
+def st_encode(model, texts):
+    return model.encode(list(texts), batch_size=64, normalize_embeddings=True,
+                        convert_to_numpy=True, show_progress_bar=False).astype(np.float32)
+
+
+def wordpiece_lengths(model, texts):
+    """Untruncated word-piece counts, special tokens included."""
+    lengths = []
+    for start in range(0, len(texts), 1000):
+        encoded = model.tokenizer(list(texts[start:start + 1000]), truncation=False, verbose=False)
+        lengths += [len(ids) for ids in encoded["input_ids"]]
+    return np.array(lengths)
+
+
+def truncation_table(lengths, labels):
+    rows = []
+    for name, mask in [("all", labels >= 0)] + [(v, labels == k) for k, v in LABELS.items()]:
+        part = lengths[mask]
+        cut = part > ST_MAX_TOKENS
+        rows.append({"label": name, "n_docs": len(part), "wordpiece_mean": part.mean(),
+                     "wordpiece_median": np.median(part), "wordpiece_p95": np.percentile(part, 95),
+                     "n_truncated": int(cut.sum()), "share_truncated": cut.mean(),
+                     "share_wordpieces_lost": np.maximum(part - ST_MAX_TOKENS, 0).sum() / part.sum(),
+                     "model_id": ST_ID, "revision": ST_REVISION})
+    return pd.DataFrame(rows)
+
+
+def kmeans_comparison(representations, labels):
+    """2-means on unit rows of the same reviews for each representation."""
+    quality, contingency = [], []
+    for name, matrix in representations.items():
+        unit = normalize_rows(matrix)
+        clusters = KMeans(n_clusters=2, n_init=10, random_state=config.SEED).fit_predict(unit)
+        quality.append({"representation": name, "n_features": unit.shape[1], "n_docs": unit.shape[0],
+                        "cluster_silhouette": silhouette_score(unit, clusters, metric="cosine"),
+                        "label_silhouette": silhouette_score(unit, labels, metric="cosine")})
+        contingency += [{"representation": name, "cluster": c, "label": y,
+                         "count": int(((clusters == c) & (labels == y)).sum())} for c in (0, 1) for y in (0, 1)]
+    return pd.DataFrame(quality), pd.DataFrame(contingency)
+
+
+def svm_cv(streams, embeddings, labels, folds, mode=None):
+    """Linear SVM 5-fold F1-macro; TF-IDF is fitted on training folds only."""
+    data, labels = np.asarray(streams, dtype=object), np.asarray(labels)
+    rows = []
+    for name in ("tfidf_1_2", "sentence_transformer"):
+        for fold in np.unique(folds):
+            train, test = folds != fold, folds == fold
+            classifier = LinearSVC(C=1.0, dual="auto", max_iter=1000, random_state=config.SEED)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", ConvergenceWarning)
+                if name == "tfidf_1_2":
+                    vectorizer, fitted = sparse_matrix(name, data[train])
+                    classifier.fit(fitted, labels[train])
+                    predicted = classifier.predict(vectorizer.transform(data[test]))
+                else:
+                    classifier.fit(embeddings[train], labels[train])
+                    predicted = classifier.predict(embeddings[test])
+            rows.append({"representation": name, "fold": int(fold),
+                         "f1_macro": f1_score(labels[test], predicted, average="macro"),
+                         "n_features": classifier.coef_.shape[1],
+                         "convergence_warnings": sum(issubclass(w.category, ConvergenceWarning) for w in caught)})
+            log_progress(mode, f"linear SVM {name} fold {fold}: F1 {rows[-1]['f1_macro']:.4f}")
+    return pd.DataFrame(rows)
+
+
+def example_similarities(model, tfidf):
+    """Cosine of hand-written sentence pairs under both representations (illustration only)."""
+    kind = [e[0] for e in ST_EXAMPLES]
+    first, second = [e[1] for e in ST_EXAMPLES], [e[2] for e in ST_EXAMPLES]
+
+    def words(texts):
+        return tfidf.transform(remove_words(word_tokens([normalize(t) for t in texts]), frozenset()))
+
+    sparse_cosine = np.asarray(words(first).multiply(words(second)).sum(axis=1)).ravel()
+    dense_cosine = (st_encode(model, first) * st_encode(model, second)).sum(axis=1)
+    return pd.DataFrame({"kind": kind, "sentence_a": first, "sentence_b": second,
+                         "cosine_tfidf_1_2": sparse_cosine, "cosine_sentence_transformer": dense_cosine})
+
+
+def build_sentence_transformer(frame, tokens, mode="full"):
+    """Section 5.7: encode once (resumable), then K-Means and linear SVM comparisons."""
+    check_selected_stream(mode)
+    folder, results = phase_dir(mode), results_dir(mode)
+    folder.mkdir(parents=True, exist_ok=True)
+    results.mkdir(parents=True, exist_ok=True)
+    inputs = [st_input(t) for t in frame.text]
+    input_key = _key("st", ST_REVISION, ST_MAX_TOKENS, _sha256("\n".join(inputs).encode("utf-8")))
+    embeddings_path = folder / "st_dev.npy"
+
+    def build_embeddings():
+        import torch
+        torch.set_num_threads(chosen_threads("sentence_transformer", mode))
+        model = load_st_model()
+        chunks = folder / f"st_chunks_{input_key[:12]}"
+        chunks.mkdir(exist_ok=True)
+        parts, started, fresh = [], time.perf_counter(), 0
+        for number, start in enumerate(range(0, len(inputs), ST_CHUNK)):
+            path = chunks / f"chunk_{number:04d}.npy"
+            if not path.is_file():
+                values = st_encode(model, inputs[start:start + ST_CHUNK])
+                temporary = path.with_suffix(".tmp.npy")
+                np.save(temporary, values)
+                os.replace(temporary, path)
+                fresh += len(values)
+                done = min(start + ST_CHUNK, len(inputs))
+                rate = fresh / (time.perf_counter() - started)
+                log_progress(mode, f"encoding: {done:,}/{len(inputs):,} reviews, {rate:.0f} per s, "
+                                   f"about {(len(inputs) - done) / rate / 60:.1f} min left")
+            parts.append(np.load(path))
+        embeddings = np.concatenate(parts)
+        norms = np.linalg.norm(embeddings, axis=1)
+        assert len(embeddings) == len(inputs) and np.abs(norms - 1).max() < 1e-5
+        np.save(embeddings_path, embeddings)
+        save_result("text_st_encoding", truncation_table(wordpiece_lengths(model, inputs),
+                                                         frame.label.to_numpy()), mode)
+
+    _stage(mode, "st_encoding", input_key, [embeddings_path, results / "text_st_encoding.csv"], build_embeddings)
+
+    names = ("text_st_cluster", "text_st_contingency", "text_st_cv", "text_st_examples")
+    sample_ids = pd.read_csv(results / "text_repr_sample.csv").source_row_id
+    compare_key = _key("compare", input_key, corpus_sha256(tokens), sample_ids.tolist())
+
+    def build_comparison():
+        embeddings = np.load(embeddings_path)
+        streams = remove_words(tokens, frozenset())
+        labels = frame.label.to_numpy()
+        sample = np.flatnonzero(frame.source_row_id.isin(sample_ids).to_numpy())
+        tfidf, matrix = sparse_matrix("tfidf_1_2", streams)
+        log_progress(mode, "k-means on TF-IDF(1,2) and sentence embeddings")
+        quality, contingency = kmeans_comparison(
+            {"tfidf_1_2": matrix[sample], "sentence_transformer": embeddings[sample].astype(np.float64)},
+            labels[sample])
+        cv = svm_cv(streams, embeddings.astype(np.float64), labels, load_folds(frame), mode)
+        examples = example_similarities(load_st_model(), tfidf)
+        for name, table in zip(names, (quality, contingency, cv, examples)):
+            save_result(name, table, mode)
+
+    _stage(mode, "st_comparison", compare_key, [results / f"{n}.csv" for n in names], build_comparison)
+    return {n: pd.read_csv(results / f"{n}.csv") for n in names + ("text_st_encoding",)}
+
+
+# ------------------------------------------------------- benchmark and checks
+
+def benchmark(mode="full"):
+    """Approved Word2Vec profile rule (gate G-07, 2026-12-05) and run-time estimates.
+
+    First 2,000 development reviews, one epoch, two runs per CPU thread profile;
+    a profile passes only if both runs give identical vectors; the fastest
+    passing profile is frozen, else one thread. No official artifact is trained.
+    """
+    import torch
+    frame = load_development("full")
+    started = time.perf_counter()
+    tokens = word_tokens([normalize(t) for t in frame.text])
+    tokenise_seconds = time.perf_counter() - started
+    rows = []
+    for threads in THREAD_PROFILES:
+        runs, seconds, pairs = [], [], []
+        for _ in range(2):
+            start = time.perf_counter()
+            model = train_word2vec(tokens[:BENCH_DOCS], threads=threads, epochs=1)
+            seconds.append(time.perf_counter() - start)
+            runs.append(model["vectors"])
+            pairs.append(int(model["history"].n_pairs.iloc[0]))
+        rows.append({"component": "word2vec", "threads": threads, "run1_seconds": seconds[0],
+                     "run2_seconds": seconds[1], "units_per_second": 2 * pairs[0] / sum(seconds),
+                     "identical": bool(np.array_equal(*runs))})
+        print(rows[-1], flush=True)
+    passing = [r for r in rows if r["identical"]]
+    chosen = max(passing, key=lambda r: r["units_per_second"])["threads"] if passing else 1
+
+    words, counts, documents = w2v_corpus(tokens)
+    rngs = {name: stream_rng(name) for name in ("documents", "subsample", "pairs")}
+    full_pairs = sum(len(c) for c, *_ in pair_batches(documents, keep_probability(counts), rngs))
+    probe = train_word2vec(tokens, threads=chosen, epochs=1, max_batches=500)["history"].iloc[0]
+    probe_rate = probe.n_pairs / probe.train_seconds
+
+    sample = [st_input(t) for t in frame.text.sample(256, random_state=config.SEED)]
+    model = load_st_model()
+    st_encode(model, sample[:64])
+    st_rows = []
+    for threads in THREAD_PROFILES:
+        torch.set_num_threads(threads)
+        start = time.perf_counter()
+        st_encode(model, sample)
+        seconds = time.perf_counter() - start
+        st_rows.append({"component": "sentence_transformer", "threads": threads, "run1_seconds": seconds,
+                        "units_per_second": len(sample) / seconds})
+        print(st_rows[-1], flush=True)
+    st_best = max(st_rows, key=lambda r: r["units_per_second"])
+    table = pd.DataFrame(rows + st_rows)
+    table["chosen"] = [((r.component == "word2vec" and r.threads == chosen)
+                        or (r.component == "sentence_transformer" and r.threads == st_best["threads"]))
+                       for r in table.itertuples()]
+    estimate = pd.DataFrame([
+        {"component": "word2vec training (3 epochs)", "units": 3 * full_pairs, "units_per_second": probe_rate,
+         "estimated_minutes": 3 * full_pairs / probe_rate / 60},
+        {"component": "sentence encoding", "units": len(frame), "units_per_second": st_best["units_per_second"],
+         "estimated_minutes": len(frame) / st_best["units_per_second"] / 60},
+        {"component": "normalise and word-tokenise", "units": len(frame),
+         "units_per_second": len(frame) / tokenise_seconds, "estimated_minutes": tokenise_seconds / 60}])
+    table["torch"] = torch.__version__
+    table["processor"] = platform.processor()
+    save_result("text_benchmark", table, mode)
+    save_result("text_runtime_estimate", estimate, mode)
+    print(table.drop(columns=["torch", "processor"]).to_string(index=False))
+    print(estimate.to_string(index=False))
+    print(f"Frozen profile: word2vec {chosen} thread(s), sentence encoding {st_best['threads']} thread(s)")
+
+
+def run_vector_sections(section, mode="full"):
+    frame = load_development(mode)
+    log_progress(mode, f"Section {section}: normalising and tokenising {len(frame):,} reviews")
+    tokens = word_tokens([normalize(t) for t in frame.text])
+    if section in ("5.6", "all"):
+        build_vectors(frame, tokens, mode)
+    if section in ("5.7", "all"):
+        build_sentence_transformer(frame, tokens, mode)
+
+
+def verify_vectors(mode="full"):
+    """Recompute sizes and sparsity, check saved comparisons. Trains and encodes nothing."""
+    failures = []
+    results, folder = results_dir(mode), phase_dir(mode)
+    names = ("text_w2v_training", "text_w2v_neighbours", "text_repr_describe", "text_repr_cosines",
+             "text_repr_tsne", "text_repr_sample", "text_st_encoding", "text_st_cluster",
+             "text_st_contingency", "text_st_cv", "text_st_examples")
+    missing = [n for n in names if not (results / f"{n}.csv").is_file()]
+    _report(f"all {len(names)} result files exist {missing if missing else ''}", not missing, failures)
+    if missing:
+        return failures
+    manifest = json.loads((folder / "vector_manifest.json").read_text())
+    for stage, entry in manifest.items():
+        paths = [(results / f) if (results / f).is_file() else folder / f for f in entry["files"]]
+        _report(f"stage {stage}: saved files match the manifest",
+                all(p.is_file() and _file_sha256(p) == entry["files"][p.name] for p in paths), failures)
+    frame = load_development(mode)
+    streams = remove_words(word_tokens([normalize(t) for t in frame.text]), frozenset())
+    saved = pd.read_csv(results / "text_repr_describe.csv").set_index("representation")
+    for name in REPRESENTATIONS:
+        matrix = np.load(folder / "docvec_w2v_full.npy") if name == "word2vec" else sparse_matrix(name, streams)[1]
+        values, empty = matrix_statistics(matrix)
+        _report(f"{name}: dimension, sparsity and zero rows recomputed",
+                values["dimension"] == saved.dimension[name] and np.isclose(values["sparsity"], saved.sparsity[name])
+                and int(empty.sum()) == saved.n_zero_dev[name], failures)
+    cosines = pd.read_csv(results / "text_repr_cosines.csv")
+    gap = {n: p[p.pair_type != "different"].cosine.mean() - p[p.pair_type == "different"].cosine.mean()
+           for n, p in cosines.groupby("representation")}
+    _report("cosine gaps match the saved pairs", all(np.isclose(gap[n], saved.cos_gap[n]) for n in gap), failures)
+    cv = pd.read_csv(results / "text_st_cv.csv")
+    _report("linear SVM has 5 finite folds per representation",
+            len(cv) == 10 and bool(cv.f1_macro.between(0, 1).all()), failures)
+    contingency = pd.read_csv(results / "text_st_contingency.csv").groupby("representation")["count"].sum()
+    n_sample = len(pd.read_csv(results / "text_repr_sample.csv"))
+    _report("cluster tables cover the common sample", bool((contingency == n_sample).all()), failures)
+    if mode == "full":
+        history = pd.read_csv(results / "text_w2v_training.csv")
+        _report("word2vec finished all epochs", history.epoch.tolist() == list(range(1, W2V["epochs"] + 1)), failures)
+        _report("word2vec used the frozen thread profile",
+                bool((history.threads == chosen_threads("word2vec", mode)).all()), failures)
+        check_notebook("04_preprocessing_text.ipynb", failures)
+    return failures
+
+
 def verify_eda(mode="full"):
     """Recompute every table and compare it with the saved CSV; check Notebook 03."""
     failures = []
@@ -976,12 +1722,23 @@ def verify_eda(mode="full"):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m src.text")
-    parser.add_argument("command", choices=["verify"])
+    parser.add_argument("command", choices=["verify", "bench", "run"])
     parser.add_argument("--mode", choices=["full", "smoke"], default="full")
-    parser.add_argument("--section", choices=["5.1", "5.2-5.3", "5.4-5.5"], default="5.1")
+    parser.add_argument("--section", choices=["5.1", "5.2-5.3", "5.4-5.5", "5.6-5.7", "5.6", "5.7", "all"], default="5.1")
     arguments = parser.parse_args(argv)
-    verify = {"5.1": verify_eda, "5.2-5.3": verify_pipeline, "5.4-5.5": verify_lexical}[arguments.section]
-    return 1 if verify(arguments.mode) else 0
+    if arguments.command == "bench":
+        benchmark(arguments.mode)
+        return 0
+    if arguments.command == "run":
+        if arguments.section not in ("5.6", "5.7", "all"):
+            parser.error("run needs --section 5.6, 5.7 or all")
+        run_vector_sections(arguments.section, arguments.mode)
+        return 0
+    checks = {"5.1": verify_eda, "5.2-5.3": verify_pipeline, "5.4-5.5": verify_lexical,
+              "5.6-5.7": verify_vectors}
+    if arguments.section not in checks:
+        parser.error("verify needs --section 5.1, 5.2-5.3, 5.4-5.5 or 5.6-5.7")
+    return 1 if checks[arguments.section](arguments.mode) else 0
 
 
 if __name__ == "__main__":

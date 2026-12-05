@@ -1,0 +1,5 @@
+kind,sentence_a,sentence_b,cosine_tfidf_1_2,cosine_sentence_transformer
+"same meaning, different words",The movie was wonderful.,A truly great film.,0.0,0.7688862
+"same meaning, different words",The acting is terrible.,The performances are awful.,0.008968369538998277,0.68399835
+negation,The movie was good.,The movie was not good.,0.39575095843078156,0.80038756
+unrelated,The movie was wonderful.,My train arrived late.,0.0,0.08410229

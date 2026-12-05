@@ -1,0 +1,3 @@
+representation,n_features,n_docs,cluster_silhouette,label_silhouette
+tfidf_1_2,156759,3000,0.001143165782010871,0.0015463293468159825
+sentence_transformer,384,3000,0.05022522053463763,0.01612849286800928

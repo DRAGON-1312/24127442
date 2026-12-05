@@ -1,0 +1,4 @@
+component,units,units_per_second,estimated_minutes
+word2vec training (3 epochs),115958250,227833.38317773226,8.482679197597458
+sentence encoding,24904,61.77721413586905,6.718766335979383
+normalise and word-tokenise,24904,1573.1498343942142,0.2638443316662839
